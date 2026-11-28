@@ -989,11 +989,12 @@
 		payFlow.loading = true;
 		const paidMethod = payFlow.method as PaymentMethod;
 		const paidAmount = payFlow.amount;
+		const payIntentId = payFlow.invoice?.externalIntentId;
 		payFlow.close();
 		processing = true;
 		try {
 			const redeemedPoints = loyaltyRedeemOn ? loyaltyRedeem.points : 0;
-			const sale = await cart.checkout(paidMethod, 0);
+			const sale = await cart.checkout(paidMethod, 0, undefined, payIntentId);
 			if (sale) {
 				loyaltyRedeemOn = false;
 				playSuccessChime();

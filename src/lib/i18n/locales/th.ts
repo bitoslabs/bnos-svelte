@@ -1036,6 +1036,12 @@ export const th = {
 		bitosPayDisconnectToast: 'ลบการเชื่อมต่อ BitOS Pay ในเครื่องนี้แล้ว',
 		bitosPayError: 'คำขอ BitOS Pay ล้มเหลว',
 		bitosPayNoKey: 'ไม่มี API key เก็บไว้ เชื่อมต่อใหม่จากอุปกรณ์ที่สร้าง workspace',
+		bitosPayKeyLabel: 'API key sandbox',
+		bitosPayKeyPlaceholder: 'bp_test_…',
+		bitosPayKeySave: 'บันทึก API key',
+		bitosPayKeySavedToast: 'ตรวจสอบและบันทึก API key แล้ว',
+		bitosPayKeyHint:
+			'หรือเปิด Pay console สลับไปที่ workspace นี้ สร้างคีย์ bp_test_ ใน Developers → API keys แล้ววางที่นี่',
 		bitcoin: 'บิตคอยน์',
 		bitcoinDesc: 'Lightning อัตราแลกเปลี่ยน และการตั้งค่าการชำระเงิน',
 		branches: 'สาขา',

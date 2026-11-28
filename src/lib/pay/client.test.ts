@@ -1,5 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadBitosPayEntitlement, syncBitosPayWorkspace } from './client';
+import {
+	cancelBitosPayIntent,
+	createBitosPayIntent,
+	createBitosPayPaymentLink,
+	disableBitosPayPaymentLink,
+	getBitosPayIntent,
+	loadBitosPayBalances,
+	loadBitosPayEntitlement,
+	loadBitosPayMerchant,
+	loadBitosPayPaymentLinks,
+	loadBitosPayPayments,
+	loadBitosPaySettlementSummary,
+	reconcileBitosPaySettlement,
+	syncBitosPayWorkspace
+} from './client';
 
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -136,5 +150,244 @@ describe('BitOS Pay sync client', () => {
 		});
 		expect(entitlement.plan).toBe('workspace_free');
 		expect(fetchImpl.mock.calls[0][1].headers.authorization).toBe('Bearer bp_test_secret');
+	});
+
+	it('creates and polls a payment intent with idempotency key', async () => {
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValueOnce(
+				json(
+					{
+						id: 'pi_test_1',
+						status: 'PENDING',
+						amount: 500,
+						currency: 'SAT',
+						scale: 0,
+						expires_at: '2026-11-27T18:00:00Z',
+						payment: { method: 'lightning', invoice: 'lnbc500n1test', payment_hash: 'h1' }
+					},
+					201
+				)
+			)
+			.mockResolvedValueOnce(
+				json({
+					id: 'pi_test_1',
+					status: 'SUCCEEDED',
+					amount: 500,
+					currency: 'SAT',
+					scale: 0,
+					expires_at: '2026-11-27T18:00:00Z',
+					payment: { method: 'lightning', invoice: 'lnbc500n1test', payment_hash: 'h1' }
+				})
+			);
+		const created = await createBitosPayIntent({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			amountSats: 500,
+			externalReference: 'bnos-pos-1',
+			memo: 'Latte',
+			idempotencyKey: 'idem-1',
+			fetchImpl
+		});
+		expect(created.id).toBe('pi_test_1');
+		expect(created.payment?.invoice).toBe('lnbc500n1test');
+		expect(fetchImpl.mock.calls[0][1].headers['idempotency-key']).toBe('idem-1');
+		const body = JSON.parse(fetchImpl.mock.calls[0][1].body as string);
+		expect(body).toMatchObject({
+			external_reference: 'bnos-pos-1',
+			amount: 500,
+			currency: 'SAT',
+			scale: 0,
+			payment_method: 'lightning'
+		});
+
+		const polled = await getBitosPayIntent({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			intentId: 'pi_test_1',
+			fetchImpl
+		});
+		expect(polled.status).toBe('SUCCEEDED');
+	});
+
+	it('loads merchant profile for connection verification', async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(
+			json({ id: 'mer_1', name: 'Jan cafe', status: 'ACTIVE' })
+		);
+		const merchant = await loadBitosPayMerchant({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			fetchImpl
+		});
+		expect(merchant.id).toBe('mer_1');
+		expect(merchant.name).toBe('Jan cafe');
+	});
+
+	it('loads ledger balances and recent payments', async () => {
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValueOnce(
+				json({
+					object: 'list',
+					data: [
+						{
+							account_code: 'merchant_payable',
+							account_type: 'LIABILITY',
+							currency: 'SAT',
+							scale: 0,
+							debit_msat: '0',
+							credit_msat: '500000',
+							balance_msat: '500000'
+						}
+					]
+				})
+			)
+			.mockResolvedValueOnce(
+				json({
+					object: 'list',
+					data: [
+						{
+							id: 'pi_1',
+							status: 'SUCCEEDED',
+							amount: 500,
+							currency: 'SAT',
+							scale: 0,
+							external_reference: 'bnos-pos-1',
+							expires_at: '2026-11-27T18:00:00Z'
+						}
+					]
+				})
+			);
+		const balances = await loadBitosPayBalances({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			fetchImpl
+		});
+		expect(balances).toHaveLength(1);
+		expect(balances[0].account_code).toBe('merchant_payable');
+
+		const payments = await loadBitosPayPayments({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			limit: 5,
+			fetchImpl
+		});
+		expect(payments).toHaveLength(1);
+		expect(payments[0].id).toBe('pi_1');
+		expect(fetchImpl.mock.calls[1][0]).toBe('https://pay.example/v1/payments?limit=5');
+	});
+
+	it('creates, lists, disables payment links and loads settlement summary', async () => {
+		const link = {
+			id: 'plk_1',
+			amount: 5000,
+			currency: 'SAT',
+			scale: 0,
+			label: 'Iced Latte',
+			status: 'ACTIVE',
+			url: 'https://pay.example/pay/plk_1'
+		};
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValueOnce(json(link, 201))
+			.mockResolvedValueOnce(json({ object: 'list', data: [link] }))
+			.mockResolvedValueOnce(json({ ...link, status: 'DISABLED' }))
+			.mockResolvedValueOnce(
+				json({
+					period_start: '2026-11-26T00:00:00Z',
+					period_end: '2026-11-27T00:00:00Z',
+					transaction_count: 3,
+					gross: 15000,
+					fees: 150,
+					net: 14850,
+					ledger_balanced: true,
+					status: 'COMPLETED'
+				})
+			);
+
+		const created = await createBitosPayPaymentLink({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			amountSats: 5000,
+			label: 'Iced Latte',
+			idempotencyKey: 'plk-idem-1',
+			fetchImpl
+		});
+		expect(created.url).toBe('https://pay.example/pay/plk_1');
+		expect(fetchImpl.mock.calls[0][1].headers['idempotency-key']).toBe('plk-idem-1');
+
+		const list = await loadBitosPayPaymentLinks({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			fetchImpl
+		});
+		expect(list).toHaveLength(1);
+
+		const disabled = await disableBitosPayPaymentLink({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			linkId: 'plk_1',
+			fetchImpl
+		});
+		expect(disabled.status).toBe('DISABLED');
+
+		const summary = await loadBitosPaySettlementSummary({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			fetchImpl
+		});
+		expect(summary.net).toBe(14850);
+		expect(summary.ledger_balanced).toBe(true);
+	});
+
+	it('cancels a pending payment intent and reconciles a settlement period', async () => {
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValueOnce(
+				json({
+					id: 'pi_pending_1',
+					status: 'CANCELLED',
+					amount: 500,
+					currency: 'SAT',
+					scale: 0,
+					expires_at: '2026-11-27T18:00:00Z'
+				})
+			)
+			.mockResolvedValueOnce(
+				json(
+					{
+						period_start: '2026-11-26T00:00:00Z',
+						period_end: '2026-11-27T00:00:00Z',
+						transaction_count: 2,
+						gross: 1000,
+						fees: 10,
+						net: 990,
+						ledger_balanced: true,
+						status: 'COMPLETED'
+					},
+					201
+				)
+			);
+
+		const cancelled = await cancelBitosPayIntent({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			intentId: 'pi_pending_1',
+			fetchImpl
+		});
+		expect(cancelled.status).toBe('CANCELLED');
+		expect(fetchImpl.mock.calls[0][0]).toBe(
+			'https://pay.example/v1/payment-intents/pi_pending_1/cancel'
+		);
+
+		const reconciled = await reconcileBitosPaySettlement({
+			baseUrl: 'https://pay.example',
+			apiKey: 'bp_test_secret',
+			periodStart: '2026-11-26T00:00:00Z',
+			periodEnd: '2026-11-27T00:00:00Z',
+			fetchImpl
+		});
+		expect(reconciled.net).toBe(990);
+		expect(fetchImpl.mock.calls[1][0]).toBe('https://pay.example/v1/settlements/reconcile');
 	});
 });

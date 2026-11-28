@@ -299,7 +299,8 @@ class PosCart {
 	async checkout(
 		method: PaymentMethod,
 		tendered = 0,
-		onProgress?: (stage: 'saving' | 'syncing' | 'synced') => void
+		onProgress?: (stage: 'saving' | 'syncing' | 'synced') => void,
+		paymentReference?: string
 	): Promise<CompletedSale | null> {
 		if (this.isEmpty) return null;
 		onProgress?.('saving');
@@ -353,6 +354,7 @@ class PosCart {
 			amount: totals.total,
 			currency,
 			method,
+			reference: paymentReference,
 			cashReceived: method === 'cash' ? tendered || totals.total : undefined,
 			changeGiven: method === 'cash' ? change : undefined,
 			cashierPubkey: session.pubkey ?? undefined,

@@ -39,6 +39,9 @@ import {
 	requestInvoice
 } from './lightning';
 import { buildZapRequest, queryZapReceiptOnce, watchZapReceipts } from './zap-receipts';
+import { createBitosPayIntent, getBitosPayIntent, type PayFetch } from '$lib/pay/client';
+import { readPayConnection, readSelfHostedLiveConnection } from '$lib/pay/state.svelte';
+import { tenant } from '$nostr/tenant.svelte';
 
 const BITCOIN_SETTINGS_KEY = 'bnos-os:settings-bitcoin';
 
@@ -540,15 +543,187 @@ export class StrikeProvider implements LightningProvider {
 	}
 }
 
+/* ── 8. BitOS Pay (sandbox payment intents) ───────────────────────────── */
+
+export class BitosPayProvider implements LightningProvider {
+	readonly id = 'bitos-pay';
+	readonly label: string;
+	readonly autoConfirms = true;
+	private readonly intentByPr = new Map<string, string>();
+
+	constructor(
+		private readonly baseUrl: string,
+		private readonly apiKey: string,
+		private readonly fetchImpl?: PayFetch,
+		label = 'BitOS Pay'
+	) {
+		this.label = label;
+	}
+
+	async makeInvoice(amountMsat: number, memo?: string): Promise<LightningInvoice> {
+		const amountSats = Math.max(1, Math.round(amountMsat / 1000));
+		const externalReference = `bnos-pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		const intent = await createBitosPayIntent({
+			baseUrl: this.baseUrl,
+			apiKey: this.apiKey,
+			amountSats,
+			externalReference,
+			memo: memo ?? 'BNOS sale',
+			fetchImpl: this.fetchImpl
+		});
+		const pr = intent.payment?.invoice?.trim();
+		if (!pr) throw new Error('BitOS Pay returned no Lightning invoice');
+		this.intentByPr.set(pr, intent.id);
+		const expiresSec = Date.parse(intent.expires_at);
+		return {
+			pr,
+			amountMsat: amountSats * 1000,
+			amountSats,
+			expiresAt: Number.isFinite(expiresSec)
+				? Math.floor(expiresSec / 1000)
+				: Math.floor(Date.now() / 1000) + 900,
+			source: 'lnurl',
+			memoDelivery: 'invoice',
+			checkoutUrl: intent.checkout_url ?? undefined,
+			externalIntentId: intent.id
+		};
+	}
+
+	async getPaymentStatus(pr: string): Promise<'pending' | 'paid' | 'expired' | 'unknown'> {
+		const intentId = this.intentByPr.get(pr);
+		if (!intentId) return 'unknown';
+		try {
+			const intent = await getBitosPayIntent({
+				baseUrl: this.baseUrl,
+				apiKey: this.apiKey,
+				intentId,
+				fetchImpl: this.fetchImpl
+			});
+			if (intent.status === 'SUCCEEDED') return 'paid';
+			if (
+				intent.status === 'EXPIRED' ||
+				intent.status === 'CANCELLED' ||
+				intent.status === 'FAILED'
+			) {
+				return 'expired';
+			}
+			if (intent.status === 'CREATED' || intent.status === 'PENDING') return 'pending';
+			return 'unknown';
+		} catch {
+			return 'unknown';
+		}
+	}
+
+	async checkPaymentNow(pr: string): Promise<'pending' | 'paid' | 'unknown'> {
+		const status = await this.getPaymentStatus(pr);
+		return status === 'expired' ? 'unknown' : status;
+	}
+}
+
+/* ── 9. BitOS Pay Live (server-side proxy; bp_live_ stays on server) ──── */
+
+export class BitosPayLiveProvider implements LightningProvider {
+	readonly id = 'bitos-pay-live';
+	readonly label = 'BitOS Pay (Live)';
+	readonly autoConfirms = true;
+	private readonly intentByPr = new Map<string, string>();
+
+	constructor(private readonly fetchImpl: PayFetch = fetch) {}
+
+	async makeInvoice(amountMsat: number, memo?: string): Promise<LightningInvoice> {
+		const amountSats = Math.max(1, Math.round(amountMsat / 1000));
+		const externalReference = `bnos-live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		const res = await this.fetchImpl('/api/bitos-pay/intents', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', accept: 'application/json' },
+			body: JSON.stringify({
+				amountSats,
+				externalReference,
+				memo: memo ?? 'BNOS live sale'
+			})
+		});
+		const data = (await res.json().catch(() => null)) as {
+			id?: string;
+			expires_at?: string;
+			checkout_url?: string | null;
+			payment?: { invoice?: string | null } | null;
+			error?: { message?: string };
+		} | null;
+		if (!res.ok || !data?.id) {
+			throw new Error(data?.error?.message ?? `BitOS Pay Live HTTP ${res.status}`);
+		}
+		const pr = data.payment?.invoice?.trim();
+		if (!pr) throw new Error('BitOS Pay Live returned no Lightning invoice');
+		this.intentByPr.set(pr, data.id);
+		const expiresSec = data.expires_at ? Date.parse(data.expires_at) : Number.NaN;
+		return {
+			pr,
+			amountMsat: amountSats * 1000,
+			amountSats,
+			expiresAt: Number.isFinite(expiresSec)
+				? Math.floor(expiresSec / 1000)
+				: Math.floor(Date.now() / 1000) + 900,
+			source: 'lnurl',
+			memoDelivery: 'invoice',
+			checkoutUrl: data.checkout_url ?? undefined,
+			externalIntentId: data.id
+		};
+	}
+
+	async getPaymentStatus(pr: string): Promise<'pending' | 'paid' | 'expired' | 'unknown'> {
+		const intentId = this.intentByPr.get(pr);
+		if (!intentId) return 'unknown';
+		try {
+			const res = await this.fetchImpl(`/api/bitos-pay/intents/${encodeURIComponent(intentId)}`, {
+				headers: { accept: 'application/json' }
+			});
+			if (!res.ok) return 'unknown';
+			const intent = (await res.json()) as { status?: string };
+			if (intent.status === 'SUCCEEDED') return 'paid';
+			if (
+				intent.status === 'EXPIRED' ||
+				intent.status === 'CANCELLED' ||
+				intent.status === 'FAILED'
+			) {
+				return 'expired';
+			}
+			if (intent.status === 'CREATED' || intent.status === 'PENDING') return 'pending';
+			return 'unknown';
+		} catch {
+			return 'unknown';
+		}
+	}
+
+	async checkPaymentNow(pr: string): Promise<'pending' | 'paid' | 'unknown'> {
+		const status = await this.getPaymentStatus(pr);
+		return status === 'expired' ? 'unknown' : status;
+	}
+}
+
 /* ── Factory ───────────────────────────────────────────────────────────── */
 
 /** Pure selection: given a provider config, return the matching provider or null.
  *  (No localStorage / browser dependency — easy to unit test.) */
 export function selectProviderForConfig(
 	cfg: ProviderConfig,
-	ctx?: LnurlDetectionContext
+	ctx?: LnurlDetectionContext,
+	bitosPayConnection?: { baseUrl: string; apiKey: string | null } | null,
+	selfHostedLive?: { baseUrl: string; apiKey: string } | null
 ): LightningProvider | null {
 	switch (cfg.lightningProvider) {
+		case 'bitos-pay-live':
+			return selfHostedLive?.baseUrl && selfHostedLive.apiKey?.trim()
+				? new BitosPayProvider(
+						selfHostedLive.baseUrl,
+						selfHostedLive.apiKey.trim(),
+						undefined,
+						'BitOS Pay (Live)'
+					)
+				: new BitosPayLiveProvider();
+		case 'bitos-pay':
+			return bitosPayConnection?.baseUrl && bitosPayConnection.apiKey?.trim()
+				? new BitosPayProvider(bitosPayConnection.baseUrl, bitosPayConnection.apiKey.trim())
+				: null;
 		case 'lnaddress':
 			if (cfg.lightningAddress) {
 				const v = cfg.lightningAddress.trim();
@@ -616,7 +791,15 @@ export function loadDetectionContext(): LnurlDetectionContext {
 /** Resolve the merchant's configured Lightning provider, or null if none.
  *  Respects the `lightningProvider` selection from Settings → Bitcoin. */
 export function getActiveLightningProvider(): LightningProvider | null {
-	return selectProviderForConfig(loadProviderConfig(), loadDetectionContext());
+	const workspaceId = tenant.state.organizationId;
+	const payConn = browser ? readPayConnection(workspaceId) : null;
+	const selfHostedLive = browser ? readSelfHostedLiveConnection(workspaceId) : null;
+	return selectProviderForConfig(
+		loadProviderConfig(),
+		loadDetectionContext(),
+		payConn,
+		selfHostedLive
+	);
 }
 
 /** Human label for the active provider (for the POS dialog header). */

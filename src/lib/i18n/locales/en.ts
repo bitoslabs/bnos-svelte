@@ -1117,6 +1117,12 @@ export const en = {
 		bitosPayDisconnectToast: 'Local BitOS Pay link removed',
 		bitosPayError: 'BitOS Pay request failed',
 		bitosPayNoKey: 'No API key is stored. Reconnect from the device that created the workspace.',
+		bitosPayKeyLabel: 'Sandbox API key',
+		bitosPayKeyPlaceholder: 'bp_test_…',
+		bitosPayKeySave: 'Save API key',
+		bitosPayKeySavedToast: 'Sandbox API key verified and saved',
+		bitosPayKeyHint:
+			'Or open Pay console, switch to this workspace, create a bp_test_ key in Developers → API keys, and paste it here.',
 		bitcoin: 'Bitcoin',
 		bitcoinDesc: 'Lightning, exchange rate, and payment settings',
 		branches: 'Branches',

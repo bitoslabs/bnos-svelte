@@ -11,7 +11,14 @@ export const BITOS_PAY_PROTOCOL_VERSION = 1;
 export const BITOS_PAY_PATHS = {
 	challenge: 'v1/onboarding/nostr/challenge',
 	bnosSync: 'v1/onboarding/bnos',
-	entitlement: 'v1/entitlements/current'
+	entitlement: 'v1/entitlements/current',
+	merchantMe: 'v1/merchants/me',
+	paymentIntents: 'v1/payment-intents',
+	balances: 'v1/balances',
+	payments: 'v1/payments',
+	paymentLinks: 'v1/payment-links',
+	settlementSummary: 'v1/settlements/summary',
+	settlementReconcile: 'v1/settlements/reconcile'
 } as const;
 
 export class BitosPayError extends Error {
@@ -37,6 +44,17 @@ export interface PayConnection {
 	apiKey: string | null;
 	connectedAt: number;
 	syncedAt: number;
+}
+
+export interface SelfHostedLivePayConnection {
+	version: number;
+	workspaceId: string;
+	baseUrl: string;
+	consoleUrl: string;
+	merchantId: string;
+	merchantName: string;
+	apiKey: string;
+	connectedAt: number;
 }
 
 export interface PayChallenge {
@@ -73,6 +91,72 @@ export interface PayEntitlement {
 	valid_until?: string | null;
 	revision: number;
 	source?: string;
+}
+
+export interface PayMerchantProfile {
+	id: string;
+	organization_id?: string;
+	name: string;
+	status: string;
+	default_currency?: string;
+}
+
+export interface PayPaymentIntent {
+	id: string;
+	status: 'CREATED' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED' | 'CANCELLED' | string;
+	amount: number;
+	currency: string;
+	scale: number;
+	external_reference?: string | null;
+	expires_at: string;
+	created_at?: string;
+	checkout_url?: string | null;
+	payment?: {
+		method: string;
+		invoice?: string | null;
+		payment_hash?: string | null;
+	} | null;
+}
+
+export interface PayBalanceLine {
+	account_code: string;
+	account_type: string;
+	currency: string;
+	scale: number;
+	debit_msat: string;
+	credit_msat: string;
+	balance_msat: string;
+}
+
+export interface PayListResponse<T> {
+	object: 'list';
+	data: T[];
+	has_more?: boolean;
+	next_cursor?: string | null;
+}
+
+export interface PayPaymentLink {
+	id: string;
+	amount: number;
+	currency: string;
+	scale: number;
+	reference?: string | null;
+	label?: string | null;
+	status: 'ACTIVE' | 'DISABLED' | string;
+	url: string;
+	created_at?: string;
+	disabled_at?: string | null;
+}
+
+export interface PaySettlementSummary {
+	period_start: string;
+	period_end: string;
+	transaction_count: number;
+	gross: number;
+	fees: number;
+	net: number;
+	ledger_balanced: boolean;
+	status: string;
 }
 
 export interface PayEventTemplate {
@@ -154,5 +238,33 @@ export function parsePayConnection(value: unknown): PayConnection | null {
 		apiKey: record.apiKey,
 		connectedAt: record.connectedAt,
 		syncedAt: record.syncedAt
+	};
+}
+
+export function parseSelfHostedLiveConnection(value: unknown): SelfHostedLivePayConnection | null {
+	if (!value || typeof value !== 'object') return null;
+	const r = value as Record<string, unknown>;
+	if (
+		r.version !== BITOS_PAY_PROTOCOL_VERSION ||
+		typeof r.workspaceId !== 'string' ||
+		typeof r.baseUrl !== 'string' ||
+		typeof r.consoleUrl !== 'string' ||
+		typeof r.merchantId !== 'string' ||
+		typeof r.merchantName !== 'string' ||
+		typeof r.apiKey !== 'string' ||
+		!r.apiKey.startsWith('bp_live_') ||
+		typeof r.connectedAt !== 'number'
+	) {
+		return null;
+	}
+	return {
+		version: BITOS_PAY_PROTOCOL_VERSION,
+		workspaceId: r.workspaceId,
+		baseUrl: r.baseUrl,
+		consoleUrl: r.consoleUrl,
+		merchantId: r.merchantId,
+		merchantName: r.merchantName,
+		apiKey: r.apiKey,
+		connectedAt: r.connectedAt
 	};
 }

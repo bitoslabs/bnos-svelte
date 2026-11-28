@@ -1035,6 +1035,12 @@ export const lo = {
 		bitosPayDisconnectToast: 'ລຶບການເຊື່ອມຕໍ່ BitOS Pay ໃນເຄື່ອງນີ້ແລ້ວ',
 		bitosPayError: 'ຄຳຮ້ອງ BitOS Pay ລົ້ມເຫຼວ',
 		bitosPayNoKey: 'ບໍ່ມີ API key. ເຊື່ອມຕໍ່ຄືນຈາກອຸປະກອນທີ່ສ້າງ workspace.',
+		bitosPayKeyLabel: 'API key sandbox',
+		bitosPayKeyPlaceholder: 'bp_test_…',
+		bitosPayKeySave: 'ບັນທຶກ API key',
+		bitosPayKeySavedToast: 'ກວດສອບ ແລະ ບັນທຶກ API key ແລ້ວ',
+		bitosPayKeyHint:
+			'ຫຼື ເປີດ Pay console, ສະຫຼັບໄປ workspace ນີ້, ສ້າງກະແຈ bp_test_ ໃນ Developers → API keys ແລ້ວວາງໃສ່ນີ້.',
 		bitcoin: 'ບິດຄອຍນ໌',
 		bitcoinDesc: 'Lightning ອັດຕາແລກປ່ຽນ ແລະ ການຕັ້ງຄ່າການຊຳລະ',
 		branches: 'ສາຂາ',

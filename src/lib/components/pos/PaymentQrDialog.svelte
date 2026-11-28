@@ -392,6 +392,16 @@
 					>
 						<Icon name="lucide:copy" class="size-3.5" />Copy link
 					</button>
+					{#if flow.invoice?.checkoutUrl}
+						<a
+							href={flow.invoice.checkoutUrl}
+							target="_blank"
+							rel="noopener"
+							class="flex items-center gap-1 text-[11px] font-semibold text-primary-600 hover:underline dark:text-primary-400"
+						>
+							<Icon name="lucide:external-link" class="size-3.5" />Hosted checkout
+						</a>
+					{/if}
 					<a
 						href={flow.result.payload.startsWith('lightning:')
 							? flow.result.payload
