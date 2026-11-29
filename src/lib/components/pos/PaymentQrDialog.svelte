@@ -354,6 +354,28 @@
 						>{flow.provider.label}</span
 					>
 				{/if}
+				{#if flow.provider?.id === 'bitos-pay-live' || flow.provider?.label === 'BitOS Pay (Live)'}
+					<span
+						class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-400"
+						>LIVE</span
+					>
+				{:else if flow.provider?.id === 'bitos-pay'}
+					<span
+						class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-400"
+						>SANDBOX · TEST ONLY</span
+					>
+				{/if}
+				{#if flow.provider?.id === 'bitos-pay-live'}
+					<span
+						class="rounded-full bg-red-500/15 px-2 py-0.5 text-[9.5px] font-bold tracking-wide text-red-600 uppercase dark:text-red-400"
+						>LIVE · REAL BTC</span
+					>
+				{:else if flow.provider?.id === 'bitos-pay'}
+					<span
+						class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-bold tracking-wide text-amber-700 uppercase dark:text-amber-400"
+						>SANDBOX · TEST</span
+					>
+				{/if}
 			</div>
 
 			{#if flow.note && isLightning && !flow.paid}

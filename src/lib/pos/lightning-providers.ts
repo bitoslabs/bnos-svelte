@@ -546,7 +546,7 @@ export class StrikeProvider implements LightningProvider {
 /* ── 8. BitOS Pay (sandbox payment intents) ───────────────────────────── */
 
 export class BitosPayProvider implements LightningProvider {
-	readonly id = 'bitos-pay';
+	readonly id: string;
 	readonly label: string;
 	readonly autoConfirms = true;
 	private readonly intentByPr = new Map<string, string>();
@@ -555,9 +555,11 @@ export class BitosPayProvider implements LightningProvider {
 		private readonly baseUrl: string,
 		private readonly apiKey: string,
 		private readonly fetchImpl?: PayFetch,
-		label = 'BitOS Pay'
+		label = 'BitOS Pay',
+		id?: string
 	) {
 		this.label = label;
+		this.id = id ?? (apiKey.startsWith('bp_live_') ? 'bitos-pay-live' : 'bitos-pay');
 	}
 
 	async makeInvoice(amountMsat: number, memo?: string): Promise<LightningInvoice> {
@@ -617,6 +619,28 @@ export class BitosPayProvider implements LightningProvider {
 	async checkPaymentNow(pr: string): Promise<'pending' | 'paid' | 'unknown'> {
 		const status = await this.getPaymentStatus(pr);
 		return status === 'expired' ? 'unknown' : status;
+	}
+
+	/** Push-based instant confirmation via SSE (/api/bitos-pay/events), fed by
+	 *  cryptographically verified BitOS Pay webhooks. Polling remains as backstop. */
+	watchPayment(pr: string, onPaid: (preimage?: string) => void): () => void {
+		const intentId = this.intentByPr.get(pr);
+		if (!intentId || typeof EventSource === 'undefined') return () => {};
+		let done = false;
+		const es = new EventSource(
+			`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`
+		);
+		const stop = () => {
+			if (done) return;
+			done = true;
+			es.close();
+		};
+		es.addEventListener('payment.succeeded', () => {
+			if (done) return;
+			stop();
+			onPaid();
+		});
+		return stop;
 	}
 }
 
@@ -698,6 +722,28 @@ export class BitosPayLiveProvider implements LightningProvider {
 		const status = await this.getPaymentStatus(pr);
 		return status === 'expired' ? 'unknown' : status;
 	}
+
+	/** Push-based instant confirmation via SSE (/api/bitos-pay/events), fed by
+	 *  cryptographically verified BitOS Pay webhooks. Polling remains as backstop. */
+	watchPayment(pr: string, onPaid: (preimage?: string) => void): () => void {
+		const intentId = this.intentByPr.get(pr);
+		if (!intentId || typeof EventSource === 'undefined') return () => {};
+		let done = false;
+		const es = new EventSource(
+			`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`
+		);
+		const stop = () => {
+			if (done) return;
+			done = true;
+			es.close();
+		};
+		es.addEventListener('payment.succeeded', () => {
+			if (done) return;
+			stop();
+			onPaid();
+		});
+		return stop;
+	}
 }
 
 /* ── Factory ───────────────────────────────────────────────────────────── */
@@ -717,7 +763,8 @@ export function selectProviderForConfig(
 						selfHostedLive.baseUrl,
 						selfHostedLive.apiKey.trim(),
 						undefined,
-						'BitOS Pay (Live)'
+						'BitOS Pay (Live)',
+						'bitos-pay-live'
 					)
 				: new BitosPayLiveProvider();
 		case 'bitos-pay':

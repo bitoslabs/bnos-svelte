@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
 	import { t } from '$lib/i18n/i18n.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -10,6 +11,10 @@
 	import SettingRow from '$lib/components/ui/SettingRow.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { bitosPay, bitosPayUrl } from '$lib/pay/state.svelte';
+	import { syncPaymentSettingsToNostr } from '$nostr/payment-settings';
+
+	const BITCOIN_KEY = 'bnos-os:settings-bitcoin';
+	const METHODS_KEY = 'bnos-os:payment-methods';
 
 	let manualApiKey = $state('');
 	let showApiKey = $state(false);
@@ -17,8 +22,12 @@
 	let liveUrlInput = $state(bitosPayUrl || 'http://127.0.0.1:8788');
 	let liveApiKeyInput = $state('');
 	let showLiveApiKey = $state(false);
+	let editingLiveKey = $state(false);
 	let newLinkAmount = $state('');
 	let newLinkLabel = $state('');
+	let paymentFilter = $state<'all' | 'pending' | 'paid'>('all');
+	let activePosProvider = $state<string>('');
+	let lightningMethodEnabled = $state<boolean>(false);
 
 	const hasManualApiKey = $derived(String(manualApiKey ?? '').trim().length > 0);
 	const hasLiveInputs = $derived(
@@ -37,6 +46,110 @@
 		return `${key.slice(0, 14)}••••${key.slice(-4)}`;
 	});
 
+	const targetProviderId = $derived(bitosPay.mode === 'live' ? 'bitos-pay-live' : 'bitos-pay');
+	const isActiveOnPos = $derived(
+		activePosProvider === targetProviderId && lightningMethodEnabled
+	);
+	const filteredPayments = $derived.by(() => {
+		const list = bitosPay.activePayments;
+		if (paymentFilter === 'pending') {
+			return list.filter((p) => p.status === 'PENDING' || p.status === 'CREATED');
+		}
+		if (paymentFilter === 'paid') {
+			return list.filter((p) => p.status === 'SUCCEEDED');
+		}
+		return list;
+	});
+	const pendingPaymentCount = $derived(
+		bitosPay.activePayments.filter((p) => p.status === 'PENDING' || p.status === 'CREATED').length
+	);
+	const paidPaymentCount = $derived(
+		bitosPay.activePayments.filter((p) => p.status === 'SUCCEEDED').length
+	);
+
+	function readPosActivationState() {
+		if (!browser) return;
+		try {
+			const btc = JSON.parse(localStorage.getItem(BITCOIN_KEY) ?? '{}') as {
+				lightningProvider?: string;
+			};
+			activePosProvider = btc.lightningProvider ?? '';
+		} catch {
+			activePosProvider = '';
+		}
+		try {
+			const methods = JSON.parse(localStorage.getItem(METHODS_KEY) ?? '[]') as Array<{
+				id?: string;
+				type?: string;
+				enabled?: boolean;
+			}>;
+			lightningMethodEnabled = Array.isArray(methods)
+				? methods.some((m) => (m.id === 'lightning' || m.type === 'lightning') && m.enabled)
+				: false;
+		} catch {
+			lightningMethodEnabled = false;
+		}
+	}
+
+	async function activateForPos(mode: 'sandbox' | 'live') {
+		if (!browser) return;
+		const providerId = mode === 'live' ? 'bitos-pay-live' : 'bitos-pay';
+		try {
+			const currentBtc = JSON.parse(localStorage.getItem(BITCOIN_KEY) ?? '{}') as Record<
+				string,
+				unknown
+			>;
+			const nextBtc = { ...currentBtc, lightningProvider: providerId };
+			localStorage.setItem(BITCOIN_KEY, JSON.stringify(nextBtc));
+			void syncPaymentSettingsToNostr('settings.bitcoin', nextBtc);
+
+			const rawMethods = localStorage.getItem(METHODS_KEY);
+			const parsed = rawMethods
+				? (JSON.parse(rawMethods) as Array<{
+						id: string;
+						label: string;
+						icon: string;
+						enabled: boolean;
+						type: string;
+						order: number;
+						builtin: boolean;
+					}>)
+				: [
+						{ id: 'cash', label: 'Cash', icon: 'lucide:banknote', enabled: true, type: 'cash', order: 0, builtin: true },
+						{ id: 'card', label: 'Card', icon: 'lucide:credit-card', enabled: true, type: 'card', order: 1, builtin: true },
+						{ id: 'qr', label: 'QR / Bank transfer', icon: 'lucide:qr-code', enabled: false, type: 'qr', order: 2, builtin: true },
+						{ id: 'lightning', label: 'Lightning', icon: 'lucide:zap', enabled: true, type: 'lightning', order: 3, builtin: true }
+					];
+			const hasLightning = parsed.some((m) => m.id === 'lightning' || m.type === 'lightning');
+			const nextMethods = hasLightning
+				? parsed.map((m) =>
+						m.id === 'lightning' || m.type === 'lightning' ? { ...m, enabled: true } : m
+					)
+				: [
+						...parsed,
+						{
+							id: 'lightning',
+							label: 'Lightning',
+							icon: 'lucide:zap',
+							enabled: true,
+							type: 'lightning',
+							order: parsed.length,
+							builtin: true
+						}
+					];
+			localStorage.setItem(METHODS_KEY, JSON.stringify(nextMethods));
+			void syncPaymentSettingsToNostr('settings.payment-method', nextMethods);
+
+			readPosActivationState();
+			toast.success(
+				mode === 'live' ? 'BitOS Pay (Live) active on POS' : 'BitOS Pay (Sandbox) active on POS',
+				'Lightning payment method enabled and ready at checkout.'
+			);
+		} catch (error) {
+			toast.error('Could not activate for POS', error instanceof Error ? error.message : undefined);
+		}
+	}
+
 	async function connectSelfHostedLive() {
 		try {
 			await bitosPay.connectSelfHostedLive({
@@ -45,6 +158,7 @@
 			});
 			liveApiKeyInput = '';
 			showLiveApiKey = false;
+			editingLiveKey = false;
 			toast.success('Live BitOS Pay connected');
 		} catch (error) {
 			toast.error(t('settings.bitosPayError'), error instanceof Error ? error.message : undefined);
@@ -53,10 +167,15 @@
 
 	function disconnectSelfHostedLive() {
 		bitosPay.disconnectSelfHostedLive();
+		editingLiveKey = false;
 		toast.success('Live BitOS Pay link removed');
 	}
 
-	onMount(() => bitosPay.load());
+	onMount(() => {
+		bitosPay.load();
+		readPosActivationState();
+		if (bitosPay.liveConnection?.baseUrl) liveUrlInput = bitosPay.liveConnection.baseUrl;
+	});
 
 	async function createLink() {
 		const rawAmount = String(newLinkAmount ?? '').trim();
@@ -152,17 +271,44 @@
 		description={t('settings.bitosPayDesc')}
 	/>
 
-	<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--ui-border) bg-(--surface-bg) px-4 py-3">
-		<div class="flex items-center gap-2">
+	<div
+		class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors {bitosPay.mode ===
+		'live'
+			? 'border-red-500/30 bg-red-500/[0.04]'
+			: 'border-amber-500/30 bg-amber-500/[0.04]'}"
+	>
+		<div class="flex flex-wrap items-center gap-2">
 			<span class="text-[12px] font-semibold text-(--ui-text)">Environment</span>
 			{#if bitosPay.mode === 'live'}
-				<span class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
-					LIVE · REAL MONEY
+				<span
+					class="rounded-full bg-red-500/15 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-red-600 dark:text-red-400"
+				>
+					LIVE · REAL BITCOIN
 				</span>
 			{:else}
-				<span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
-					SANDBOX
+				<span
+					class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-700 dark:text-amber-400"
+				>
+					SANDBOX · TEST ONLY
 				</span>
+			{/if}
+			{#if bitosPay.isLiveActive || (bitosPay.mode === 'sandbox' && bitosPay.connection?.apiKey)}
+				{#if isActiveOnPos}
+					<span
+						class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400"
+					>
+						<Icon name="lucide:check-circle-2" class="size-3" />Active on POS
+					</span>
+				{:else}
+					<Button
+						size="sm"
+						color="primary"
+						icon="lucide:zap"
+						onclick={() => activateForPos(bitosPay.mode)}
+					>
+						Activate for POS
+					</Button>
+				{/if}
 			{/if}
 		</div>
 		<div class="inline-flex rounded-lg border border-(--ui-border) bg-(--ui-bg-muted) p-0.5">
@@ -261,11 +407,74 @@
 				<SettingRow title="Self-hosted URL">
 					<span class="font-mono text-[11px] text-(--ui-text-muted)">{bitosPay.liveConnection.baseUrl}</span>
 				</SettingRow>
-				<SettingRow title="POS API key" description="Stored per workspace on this device">
-					<span class="rounded-full bg-red-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-red-600 dark:text-red-400">
-						{maskedLiveKey}
-					</span>
+				<SettingRow title="POS API key" description="Stored per workspace on this device · POS Cashier scope">
+					<div class="flex items-center gap-2">
+						<span class="rounded-full bg-red-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-red-600 dark:text-red-400">
+							{maskedLiveKey}
+						</span>
+						<Button
+							size="sm"
+							variant="ghost"
+							onclick={() => {
+								editingLiveKey = !editingLiveKey;
+								if (editingLiveKey && bitosPay.liveConnection?.baseUrl) {
+									liveUrlInput = bitosPay.liveConnection.baseUrl;
+								}
+							}}
+						>
+							{editingLiveKey ? 'Cancel' : 'Replace'}
+						</Button>
+					</div>
 				</SettingRow>
+				{#if editingLiveKey}
+					<div class="space-y-3 border-t border-(--ui-border) bg-(--ui-bg-muted)/40 px-5 py-4">
+						<form
+							class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]"
+							onsubmit={(event) => {
+								event.preventDefault();
+								void connectSelfHostedLive();
+							}}
+						>
+							<Input
+								class="w-full"
+								icon="lucide:globe"
+								type="url"
+								bind:value={liveUrlInput}
+								placeholder="https://pay.your-company.com"
+								aria-label="BitOS Pay URL"
+							/>
+							<Input
+								class="w-full"
+								icon="lucide:key-round"
+								type={showLiveApiKey ? 'text' : 'password'}
+								autocomplete="off"
+								bind:value={liveApiKeyInput}
+								placeholder="bp_live_…"
+								aria-label="New POS-scoped Live API key"
+							>
+								{#snippet trailing()}
+									<button
+										type="button"
+										class="rounded p-1 text-(--ui-text-muted) hover:text-(--ui-text)"
+										aria-label={showLiveApiKey ? 'Hide live API key' : 'Show live API key'}
+										onclick={() => (showLiveApiKey = !showLiveApiKey)}
+									>
+										<Icon name={showLiveApiKey ? 'lucide:eye-off' : 'lucide:eye'} class="size-3.5" />
+									</button>
+								{/snippet}
+							</Input>
+							<Button
+								type="submit"
+								color="primary"
+								icon="lucide:check"
+								class="shrink-0"
+								disabled={bitosPay.busy || !hasLiveInputs}
+							>
+								Update key
+							</Button>
+						</form>
+					</div>
+				{/if}
 				<div class="grid grid-cols-1 gap-3 border-t border-(--ui-border) px-5 py-4 sm:grid-cols-2">
 					<div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted)/60 p-3.5">
 						<p class="text-[11px] font-semibold text-(--ui-text-muted)">Live Ledger balance</p>
@@ -681,15 +890,64 @@
 			<SettingsSection
 				icon="lucide:receipt"
 				title="Recent BitOS Pay payments"
-				meta={`${bitosPay.activePayments.length}`}
+				meta={`${filteredPayments.length} / ${bitosPay.activePayments.length}`}
 			>
-				{#if bitosPay.activePayments.length === 0}
+				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-(--ui-border) px-5 py-3">
+					<div class="inline-flex rounded-lg border border-(--ui-border) bg-(--ui-bg-muted) p-0.5">
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors {paymentFilter === 'all'
+								? 'bg-(--surface-bg) text-(--ui-text) shadow-xs'
+								: 'text-(--ui-text-muted) hover:text-(--ui-text)'}"
+							onclick={() => (paymentFilter = 'all')}
+						>
+							All ({bitosPay.activePayments.length})
+						</button>
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors {paymentFilter === 'pending'
+								? 'bg-(--surface-bg) text-(--ui-text) shadow-xs'
+								: 'text-(--ui-text-muted) hover:text-(--ui-text)'}"
+							onclick={() => (paymentFilter = 'pending')}
+						>
+							Pending ({pendingPaymentCount})
+						</button>
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors {paymentFilter === 'paid'
+								? 'bg-(--surface-bg) text-(--ui-text) shadow-xs'
+								: 'text-(--ui-text-muted) hover:text-(--ui-text)'}"
+							onclick={() => (paymentFilter = 'paid')}
+						>
+							Paid ({paidPaymentCount})
+						</button>
+					</div>
+					<Button
+						size="sm"
+						variant="ghost"
+						icon="lucide:refresh-cw"
+						disabled={bitosPay.busy || bitosPay.liveLoading}
+						onclick={() =>
+							bitosPay.isLiveProxyActive
+								? bitosPay.refreshLiveStatus()
+								: bitosPay.isSelfHostedLiveActive
+									? bitosPay.refreshSelfHostedLiveActivity()
+									: bitosPay.refreshActivity()}
+					>
+						Refresh
+					</Button>
+				</div>
+				{#if filteredPayments.length === 0}
 					<div class="px-5 py-4 text-[12px] text-(--ui-text-muted)">
-						No payment intents yet. Select BitOS Pay in Settings → Bitcoin to accept Lightning POS payments.
+						{#if bitosPay.activePayments.length === 0}
+							No payment intents yet. Click <strong>Activate for POS</strong> above to accept Lightning POS payments.
+						{:else}
+							No payments match the "{paymentFilter}" filter.
+						{/if}
 					</div>
 				{:else}
 					<div class="divide-y divide-(--ui-border)">
-						{#each bitosPay.activePayments as payment (payment.id)}
+						{#each filteredPayments as payment (payment.id)}
 							<div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
 								<div class="min-w-0">
 									<p class="truncate font-mono text-[11px] font-semibold text-(--ui-text)">

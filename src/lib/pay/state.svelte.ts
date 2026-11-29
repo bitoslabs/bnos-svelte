@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { env } from '$env/dynamic/public';
 import { session } from '$nostr/session.svelte';
 import { tenant } from '$nostr/tenant.svelte';
+import { syncPaymentSettingsToNostr } from '$nostr/payment-settings';
 import {
 	cancelBitosPayIntent,
 	createBitosPayPaymentLink,
@@ -157,6 +158,8 @@ class BitosPayState {
 	livePayments = $state<PayPaymentIntent[]>([]);
 	livePaymentLinks = $state<PayPaymentLink[]>([]);
 	liveSettlementSummary = $state<PaySettlementSummary | null>(null);
+	activePosProvider = $state<string>('');
+	lightningMethodEnabled = $state<boolean>(false);
 	busy = $state(false);
 	error = $state<string | null>(null);
 
@@ -235,11 +238,87 @@ class BitosPayState {
 		}
 	}
 
+	get isCurrentModeActiveInPos(): boolean {
+		const expected = this.mode === 'live' ? 'bitos-pay-live' : 'bitos-pay';
+		return this.activePosProvider === expected && this.lightningMethodEnabled;
+	}
+
+	refreshPosStatus(): void {
+		if (!browser) return;
+		try {
+			const btc = JSON.parse(localStorage.getItem('bnos-os:settings-bitcoin') ?? '{}') as {
+				lightningProvider?: string;
+			};
+			this.activePosProvider = btc.lightningProvider ?? '';
+		} catch {
+			this.activePosProvider = '';
+		}
+		try {
+			const raw = localStorage.getItem('bnos-os:payment-methods');
+			if (!raw) {
+				this.lightningMethodEnabled = false;
+			} else {
+				const list = JSON.parse(raw) as Array<{ id?: string; enabled?: boolean }>;
+				const ln = Array.isArray(list) ? list.find((m) => m.id === 'lightning') : undefined;
+				this.lightningMethodEnabled = Boolean(ln?.enabled);
+			}
+		} catch {
+			this.lightningMethodEnabled = false;
+		}
+	}
+
+	async activateForPos(targetMode: 'sandbox' | 'live' = this.mode): Promise<void> {
+		if (!browser) return;
+		const providerId = targetMode === 'live' ? 'bitos-pay-live' : 'bitos-pay';
+		const btc = (() => {
+			try {
+				return JSON.parse(localStorage.getItem('bnos-os:settings-bitcoin') ?? '{}') as Record<
+					string,
+					unknown
+				>;
+			} catch {
+				return {};
+			}
+		})();
+		const updatedBtc = { ...btc, lightningProvider: providerId };
+		localStorage.setItem('bnos-os:settings-bitcoin', JSON.stringify(updatedBtc));
+
+		const defaultMethods = [
+			{ id: 'cash', label: 'Cash', icon: 'lucide:banknote', enabled: true, type: 'cash', order: 0, builtin: true },
+			{ id: 'card', label: 'Card', icon: 'lucide:credit-card', enabled: true, type: 'card', order: 1, builtin: true },
+			{ id: 'qr', label: 'QR / Bank transfer', icon: 'lucide:qr-code', enabled: false, type: 'qr', order: 2, builtin: true },
+			{ id: 'lightning', label: 'Lightning', icon: 'lucide:zap', enabled: true, type: 'lightning', order: 3, builtin: true }
+		];
+		let methods: Array<Record<string, unknown>> = defaultMethods;
+		try {
+			const raw = localStorage.getItem('bnos-os:payment-methods');
+			if (raw) {
+				const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+				if (Array.isArray(parsed) && parsed.length > 0) {
+					const hasLn = parsed.some((m) => m.id === 'lightning');
+					methods = hasLn
+						? parsed.map((m) => (m.id === 'lightning' ? { ...m, enabled: true } : m))
+						: [...parsed, defaultMethods[3]];
+				}
+			}
+		} catch {
+			/* fallback to defaults */
+		}
+		localStorage.setItem('bnos-os:payment-methods', JSON.stringify(methods));
+		this.activePosProvider = providerId;
+		this.lightningMethodEnabled = true;
+		await Promise.allSettled([
+			syncPaymentSettingsToNostr('settings.bitcoin', updatedBtc),
+			syncPaymentSettingsToNostr('settings.payment-method', methods)
+		]);
+	}
+
 	load(): void {
 		if (!browser) return;
 		const workspaceId = tenant.state.organizationId;
 		this.connection = readPayConnection(workspaceId);
 		this.liveConnection = readSelfHostedLiveConnection(workspaceId);
+		this.refreshPosStatus();
 		this.entitlement = null;
 		this.balances = [];
 		this.payments = [];
