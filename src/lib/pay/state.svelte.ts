@@ -86,8 +86,7 @@ async function fetchLiveJson<T>(url: string, init?: RequestInit): Promise<T> {
 		}
 	});
 	const data = (await res.json().catch(() => null)) as
-		| (T & { error?: { message?: string } })
-		| null;
+		(T & { error?: { message?: string } }) | null;
 	if (!res.ok) {
 		throw new Error(data?.error?.message ?? `Live BitOS Pay request failed (${res.status})`);
 	}
@@ -230,7 +229,8 @@ class BitosPayState {
 		} catch (error) {
 			this.liveStatus = { configured: false };
 			if (this.mode === 'live') {
-				this.error = error instanceof Error ? error.message : 'Could not reach live BitOS Pay proxy';
+				this.error =
+					error instanceof Error ? error.message : 'Could not reach live BitOS Pay proxy';
 			}
 			return this.liveStatus;
 		} finally {
@@ -284,10 +284,42 @@ class BitosPayState {
 		localStorage.setItem('bnos-os:settings-bitcoin', JSON.stringify(updatedBtc));
 
 		const defaultMethods = [
-			{ id: 'cash', label: 'Cash', icon: 'lucide:banknote', enabled: true, type: 'cash', order: 0, builtin: true },
-			{ id: 'card', label: 'Card', icon: 'lucide:credit-card', enabled: true, type: 'card', order: 1, builtin: true },
-			{ id: 'qr', label: 'QR / Bank transfer', icon: 'lucide:qr-code', enabled: false, type: 'qr', order: 2, builtin: true },
-			{ id: 'lightning', label: 'Lightning', icon: 'lucide:zap', enabled: true, type: 'lightning', order: 3, builtin: true }
+			{
+				id: 'cash',
+				label: 'Cash',
+				icon: 'lucide:banknote',
+				enabled: true,
+				type: 'cash',
+				order: 0,
+				builtin: true
+			},
+			{
+				id: 'card',
+				label: 'Card',
+				icon: 'lucide:credit-card',
+				enabled: true,
+				type: 'card',
+				order: 1,
+				builtin: true
+			},
+			{
+				id: 'qr',
+				label: 'QR / Bank transfer',
+				icon: 'lucide:qr-code',
+				enabled: false,
+				type: 'qr',
+				order: 2,
+				builtin: true
+			},
+			{
+				id: 'lightning',
+				label: 'Lightning',
+				icon: 'lucide:zap',
+				enabled: true,
+				type: 'lightning',
+				order: 3,
+				builtin: true
+			}
 		];
 		let methods: Array<Record<string, unknown>> = defaultMethods;
 		try {
@@ -383,8 +415,7 @@ class BitosPayState {
 		this.liveBalances = balancesRes.status === 'fulfilled' ? balancesRes.value : [];
 		this.livePayments = paymentsRes.status === 'fulfilled' ? paymentsRes.value : [];
 		this.livePaymentLinks = linksRes.status === 'fulfilled' ? linksRes.value : [];
-		this.liveSettlementSummary =
-			settlementRes.status === 'fulfilled' ? settlementRes.value : null;
+		this.liveSettlementSummary = settlementRes.status === 'fulfilled' ? settlementRes.value : null;
 	}
 
 	disconnectSelfHostedLive(): void {
@@ -641,9 +672,7 @@ class BitosPayState {
 				if (this.liveStatus) {
 					this.liveStatus = {
 						...this.liveStatus,
-						payments: (this.liveStatus.payments ?? []).map((p) =>
-							p.id === intentId ? updated : p
-						)
+						payments: (this.liveStatus.payments ?? []).map((p) => (p.id === intentId ? updated : p))
 					};
 				}
 				return;

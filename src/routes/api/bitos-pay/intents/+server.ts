@@ -21,8 +21,7 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			baseUrl: cfg.baseUrl,
 			apiKey: cfg.apiKey,
 			amountSats: Number(body.amountSats),
-			externalReference:
-				String(body.externalReference ?? '').trim() || `bnos-live-${Date.now()}`,
+			externalReference: String(body.externalReference ?? '').trim() || `bnos-live-${Date.now()}`,
 			memo: body.memo ? String(body.memo) : undefined,
 			idempotencyKey: body.idempotencyKey ? String(body.idempotencyKey) : undefined,
 			fetchImpl: fetch

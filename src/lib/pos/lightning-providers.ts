@@ -627,9 +627,7 @@ export class BitosPayProvider implements LightningProvider {
 		const intentId = this.intentByPr.get(pr);
 		if (!intentId || typeof EventSource === 'undefined') return () => {};
 		let done = false;
-		const es = new EventSource(
-			`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`
-		);
+		const es = new EventSource(`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`);
 		const stop = () => {
 			if (done) return;
 			done = true;
@@ -729,9 +727,7 @@ export class BitosPayLiveProvider implements LightningProvider {
 		const intentId = this.intentByPr.get(pr);
 		if (!intentId || typeof EventSource === 'undefined') return () => {};
 		let done = false;
-		const es = new EventSource(
-			`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`
-		);
+		const es = new EventSource(`/api/bitos-pay/events?intent_id=${encodeURIComponent(intentId)}`);
 		const stop = () => {
 			if (done) return;
 			done = true;
