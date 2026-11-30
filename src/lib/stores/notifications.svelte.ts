@@ -138,6 +138,9 @@ class NotificationStore {
 	push = (
 		n: Omit<AppNotification, 'id' | 'at' | 'read'> & Partial<Pick<AppNotification, 'at'>>
 	) => {
+		// A push can originate before the feed hydrates (e.g. an unauthenticated
+		// guest tab). Load first so the save below never clobbers existing items.
+		if (!this.hydrated) this.load();
 		const at = n.at ?? Date.now();
 		// External-identity dedupe: same source event never stacks or revives.
 		if (n.sourceId) {

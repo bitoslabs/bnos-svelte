@@ -58,7 +58,12 @@ export class PaymentQrFlowStore {
 	/** True while the sale is being recorded (post-confirm). */
 	loading = $state(false);
 	/** The live BOLT11 invoice (enables regenerate + sats display). */
-	invoice = $state<{ pr: string; amountSats: number } | null>(null);
+	invoice = $state<{
+		pr: string;
+		amountSats: number;
+		checkoutUrl?: string;
+		externalIntentId?: string;
+	} | null>(null);
 	/** How the memo travels on this invoice (honest dialog feedback). */
 	memoDelivery = $state<'invoice' | 'comment' | 'zap' | 'none'>('none');
 	/** Real amount-locked invoice vs a static fallback QR. */
@@ -259,7 +264,12 @@ export class PaymentQrFlowStore {
 			const sats = this.deps.satsFromAmount(amount);
 			if (sats <= 0) throw new Error('No BTC rate available');
 			const invoice = await provider.makeInvoice(sats * 1000, this.note || this.deps.defaultMemo());
-			this.invoice = { pr: invoice.pr, amountSats: invoice.amountSats };
+			this.invoice = {
+				pr: invoice.pr,
+				amountSats: invoice.amountSats,
+				checkoutUrl: invoice.checkoutUrl,
+				externalIntentId: invoice.externalIntentId
+			};
 			this.memoDelivery =
 				invoice.memoDelivery ?? (provider.id === 'lnaddress' ? 'none' : 'invoice');
 			// Re-assign so the dialog re-reads `autoConfirms` — makeInvoice flips

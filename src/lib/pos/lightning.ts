@@ -15,6 +15,8 @@
  * block the checkout.
  */
 import { browser } from '$app/environment';
+import { readPayConnection } from '$lib/pay/state.svelte';
+import { tenant } from '$nostr/tenant.svelte';
 
 const LNURLP_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 
@@ -64,6 +66,10 @@ export interface LightningInvoice {
 	 *  'zap'     — inside the NIP-57 zap request → merchant's zap receipt
 	 *  'none'    — provider accepts no memo channel */
 	memoDelivery?: 'invoice' | 'comment' | 'zap' | 'none';
+	/** Optional hosted checkout page URL (e.g. BitOS Pay `/checkout/pcl_…`). */
+	checkoutUrl?: string;
+	/** Optional provider payment-intent id (e.g. BitOS Pay `pi_…`). */
+	externalIntentId?: string;
 }
 
 export interface LightningWallet {
@@ -379,6 +385,12 @@ const present = (v?: string) => !!v?.trim();
 export function isLightningReady(): boolean {
 	const s = loadBitcoinLightningSettings();
 	switch (s.lightningProvider) {
+		case 'bitos-pay-live':
+			return true;
+		case 'bitos-pay': {
+			const conn = browser ? readPayConnection(tenant.state.organizationId) : null;
+			return Boolean(conn?.baseUrl && present(conn.apiKey ?? undefined));
+		}
 		case 'lnaddress':
 			return present(s.lightningAddress);
 		case 'blink':

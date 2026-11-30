@@ -61,6 +61,11 @@ export const TYPE = {
 	membershipCheckIn: 'membership-check-in',
 	shift: 'shift',
 	cashEvent: 'cash-event',
+	// restaurant (extension types → NIP-78 fallback 30078)
+	restaurantTable: 'restaurant.table',
+	restaurantTableSession: 'restaurant.table-session',
+	restaurantGuestRequest: 'restaurant.guest-request',
+	restaurantKitchenTicket: 'restaurant.kitchen-ticket',
 	// audit / activity feed (NIP-78 fallback 30078)
 	activity: 'activity',
 	// reporting (app-side kind until bnos-core publishes REPORT_SNAPSHOT)

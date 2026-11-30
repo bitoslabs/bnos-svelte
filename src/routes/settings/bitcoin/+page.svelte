@@ -10,6 +10,8 @@
 	import QrCode from '$lib/components/ui/QrCode.svelte';
 	import { testLightningAddress } from '$lib/pos/lightning';
 	import { nwcConnect, nwcGetInfo, nwcGetBalanceSats } from '$lib/nostr/nwc-client';
+	import { bitosPay } from '$lib/pay/state.svelte';
+	import { loadBitosPayMerchant } from '$lib/pay/client';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { confirm } from '$lib/stores/confirm.svelte';
 	import SaveBar from '$lib/components/ui/SaveBar.svelte';
@@ -110,6 +112,20 @@
 		desc: string;
 		detect: 'instant' | 'auto' | 'manual' | 'varies';
 	}[] = [
+		{
+			id: 'bitos-pay-live',
+			label: 'BitOS Pay (Live)',
+			icon: 'lucide:shield-check',
+			desc: 'Server-side bp_live_ proxy (real Lightning)',
+			detect: 'auto'
+		},
+		{
+			id: 'bitos-pay',
+			label: 'BitOS Pay',
+			icon: 'lucide:zap',
+			desc: 'Connected BitOS Pay workspace (sandbox)',
+			detect: 'auto'
+		},
 		{
 			id: 'lnaddress',
 			label: 'Lightning Address',
@@ -282,6 +298,62 @@
 		testCapMode = null;
 		try {
 			// Field-presence checks (apply to every provider).
+			if (lightningProvider === 'bitos-pay-live') {
+				bitosPay.load();
+				if (bitosPay.liveConnection) {
+					const merchant = await loadBitosPayMerchant({
+						baseUrl: bitosPay.liveConnection.baseUrl,
+						apiKey: bitosPay.liveConnection.apiKey
+					});
+					nodePubkey = '';
+					nodeAlias = merchant.name;
+					testCapMode = 'poll';
+					testStatus = 'success';
+					verifiedSnapshot = providerFieldsSnapshot();
+					testResult = `✓ LIVE ${merchant.name} (${merchant.id}) · self-hosted ${bitosPay.liveConnection.baseUrl}`;
+					toast.success(
+						'BitOS Pay Live verified',
+						`POS Lightning checkout will create LIVE payment intents on ${bitosPay.liveConnection.baseUrl}.`
+					);
+					return;
+				}
+				const status = await bitosPay.refreshLiveStatus();
+				if (!status?.configured || !status.merchant) {
+					throw new Error(
+						'Connect your self-hosted Live BitOS Pay in Settings → BitOS Pay (Live tab) first.'
+					);
+				}
+				nodePubkey = '';
+				nodeAlias = status.merchant.name;
+				testCapMode = 'poll';
+				testStatus = 'success';
+				verifiedSnapshot = providerFieldsSnapshot();
+				testResult = `✓ LIVE ${status.merchant.name} (${status.merchant.id}) · server-side key ${status.keyPrefix}`;
+				toast.success(
+					'BitOS Pay Live verified',
+					`POS Lightning checkout will create LIVE payment intents for ${status.merchant.name}.`
+				);
+				return;
+			}
+			if (lightningProvider === 'bitos-pay') {
+				bitosPay.load();
+				const conn = bitosPay.connection;
+				if (!conn || !conn.apiKey) {
+					throw new Error('Connect BitOS Pay and save a sandbox API key in Settings → BitOS Pay first');
+				}
+				const merchant = await loadBitosPayMerchant({
+					baseUrl: conn.baseUrl,
+					apiKey: conn.apiKey
+				});
+				nodePubkey = '';
+				nodeAlias = merchant.name;
+				testCapMode = 'poll';
+				testStatus = 'success';
+				verifiedSnapshot = providerFieldsSnapshot();
+				testResult = `✓ ${merchant.name} (${merchant.id}) · auto-confirms via BitOS Pay`;
+				toast.success('BitOS Pay verified', `POS Lightning checkout will create payment intents for ${merchant.name}.`);
+				return;
+			}
 			if (lightningProvider === 'lnaddress' && !lightningAddress)
 				throw new Error('Enter a Lightning Address');
 			if (lightningProvider === 'lnd' && !lndUrl) throw new Error('Enter LND REST URL');
@@ -446,6 +518,7 @@
 	// ── Persistence ─────────────────────────────
 	onMount(() => {
 		if (!browser) return;
+		bitosPay.load();
 		try {
 			const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
 			if (s.rateSource) rateSource = s.rateSource;
@@ -1010,6 +1083,72 @@
 					</p>
 				</div>
 			</div>
+		{:else if lightningProvider === 'bitos-pay-live'}
+			<div class="space-y-3 px-5 py-4">
+				{#if bitosPay.liveConnection}
+					<div class="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-[12px]">
+						<div class="flex items-center gap-2">
+							<span class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
+								LIVE · SELF-HOSTED
+							</span>
+							<p class="font-semibold text-(--ui-text)">{bitosPay.liveConnection.merchantName}</p>
+						</div>
+						<p class="mt-1 font-mono text-[11px] text-(--ui-text-muted)">
+							{bitosPay.liveConnection.merchantId} · {bitosPay.liveConnection.baseUrl}
+						</p>
+					</div>
+					<p class="text-[11px] text-(--ui-text-dimmed)">
+						POS Lightning sales will create LIVE payment intents on this workspace's self-hosted BitOS Pay.
+					</p>
+				{:else if bitosPay.liveStatus?.configured && bitosPay.liveStatus.merchant}
+					<div class="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-[12px]">
+						<div class="flex items-center gap-2">
+							<span class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
+								LIVE · SERVER PROXY
+							</span>
+							<p class="font-semibold text-(--ui-text)">{bitosPay.liveStatus.merchant.name}</p>
+						</div>
+						<p class="mt-1 font-mono text-[11px] text-(--ui-text-muted)">
+							{bitosPay.liveStatus.merchant.id} · {bitosPay.liveStatus.keyPrefix}
+						</p>
+					</div>
+					<p class="text-[11px] text-(--ui-text-dimmed)">
+						Real Lightning payments run through the BNOS server proxy; bp_live_ never reaches the browser.
+					</p>
+				{:else}
+					<p class="text-[12px] text-(--tone-warning-text)">
+						Connect your self-hosted Live BitOS Pay in Settings → BitOS Pay (Live tab) first.
+					</p>
+				{/if}
+				<div>
+					<Button size="sm" icon="lucide:settings" href={resolve('/settings/bitos-pay')}>
+						{t('settings.bitosPay')}
+					</Button>
+				</div>
+			</div>
+		{:else if lightningProvider === 'bitos-pay'}
+			<div class="space-y-3 px-5 py-4">
+				{#if bitosPay.connection?.apiKey}
+					<div class="rounded-xl bg-(--ui-bg-muted) p-3 text-[12px]">
+						<p class="font-semibold text-(--ui-text)">{bitosPay.connection.workspaceName}</p>
+						<p class="mt-0.5 font-mono text-[11px] text-(--ui-text-muted)">
+							{bitosPay.connection.merchantId} · {bitosPay.connection.baseUrl}
+						</p>
+					</div>
+					<p class="text-[11px] text-(--ui-text-dimmed)">
+						POS Lightning sales will create BitOS Pay sandbox payment intents and auto-confirm when settled.
+					</p>
+				{:else}
+					<p class="text-[12px] text-(--tone-warning-text)">
+						Connect this workspace and store a sandbox API key in Settings → BitOS Pay first.
+					</p>
+				{/if}
+				<div>
+					<Button size="sm" icon="lucide:settings" href={resolve('/settings/bitos-pay')}>
+						{t('settings.bitosPay')}
+					</Button>
+				</div>
+			</div>
 		{:else if lightningProvider === 'strike'}
 			<div class="px-5 py-4">
 				<label
@@ -1085,6 +1224,10 @@
 							Runs a live LNURL-pay resolution and reports whether payments auto-detect.
 						{:else if lightningProvider === 'nwc'}
 							Opens a live NIP-47 handshake (read-only) and reports the detection mode.
+						{:else if lightningProvider === 'bitos-pay-live'}
+							Verifies the server-side BITOS_PAY_LIVE_API_KEY via /api/bitos-pay/status.
+						{:else if lightningProvider === 'bitos-pay'}
+							Checks your saved sandbox API key against BitOS Pay (/v1/merchants/me).
 						{:else if lightningProvider === 'blink'}
 							Checks the API key against Blink and auto-discovers your BTC wallet id.
 						{:else}
