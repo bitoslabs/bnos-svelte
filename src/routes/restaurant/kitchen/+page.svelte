@@ -3,6 +3,7 @@
 	import { t } from '$lib/i18n/i18n.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import FilterChips from '$lib/components/ui/FilterChips.svelte';
 	import { glo } from '$nostr/store.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import type { GloOrder, GloOrderLine } from '@bitos/bnos-core/glo';
@@ -74,11 +75,14 @@
 			else if (status === 'served') ticketStatus = 'served';
 			else continue;
 
-			const priority: Priority = (o.data as { tags?: string[] }).tags?.includes('rush')
-				? 'rush'
-				: (o.data as { tags?: string[] }).tags?.includes('vip')
-					? 'vip'
-					: 'normal';
+			const tags = (o.data as { tags?: string[] }).tags ?? [];
+			const restaurant = (o.data as { restaurant?: { priority?: string } }).restaurant;
+			const priority: Priority =
+				restaurant?.priority === 'rush' || tags.includes('rush')
+					? 'rush'
+					: restaurant?.priority === 'vip' || tags.includes('vip')
+						? 'vip'
+						: 'normal';
 
 			tickets.push({
 				id: o.id,
@@ -93,7 +97,9 @@
 				status: ticketStatus,
 				priority,
 				createdAt: o.data.occurredAt ?? new Date().toISOString(),
-				orderType: (o.data as { type?: string }).type
+				orderType:
+					(o.data as { type?: string }).type ??
+					(o.data as { fulfillmentType?: string }).fulfillmentType
 			});
 		}
 		return tickets.sort(
@@ -112,6 +118,49 @@
 		for (const ticket of tickets) counts[ticket.status]++;
 		return counts;
 	});
+
+	let typeFilter = $state('all');
+	const typeOptions = $derived.by(() => {
+		const count = (type: string) => tickets.filter((ticket) => ticket.orderType === type).length;
+		return [
+			{ value: 'all', label: t('common.all'), count: tickets.length },
+			{
+				value: 'dine_in',
+				label: t('restaurant.dineIn'),
+				count: count('dine_in'),
+				dot: 'bg-blue-500'
+			},
+			{
+				value: 'takeaway',
+				label: t('restaurant.takeaway'),
+				count: count('takeaway'),
+				dot: 'bg-orange-500'
+			},
+			{
+				value: 'delivery',
+				label: t('restaurant.delivery'),
+				count: count('delivery'),
+				dot: 'bg-purple-500'
+			}
+		];
+	});
+	const visibleTickets = $derived(
+		typeFilter === 'all' ? tickets : tickets.filter((ticket) => ticket.orderType === typeFilter)
+	);
+
+	async function setPriority(ticket: Ticket, priority: Priority) {
+		const order = glo.get('commerce.order', ticket.orderId);
+		if (!order) return;
+		const data = order.data as Record<string, unknown> & { tags?: string[] };
+		const tags = (data.tags ?? []).filter((tag) => tag !== 'rush' && tag !== 'vip');
+		if (priority !== 'normal') tags.push(priority);
+		const restaurant = {
+			...((data.restaurant as Record<string, unknown> | undefined) ?? {}),
+			priority
+		};
+		await glo.upsert('commerce.order', { ...data, tags, restaurant }, { id: order.id });
+		toast.success(`#${ticket.orderNumber} · ${priority}`);
+	}
 
 	const emptyTicketsLabel = $derived(t('restaurant.nothingToFulfill'));
 
@@ -222,6 +271,8 @@
 		</div>
 	</div>
 
+	<FilterChips bind:value={typeFilter} options={typeOptions} label={t('restaurant.orderType')} />
+
 	{#if tickets.length === 0}
 		<EmptyState
 			icon="lucide:chef-hat"
@@ -232,7 +283,7 @@
 		<!-- Kanban board -->
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 			{#each COLUMNS as col (col.status)}
-				{@const list = tickets.filter((t) => t.status === col.status)}
+				{@const list = visibleTickets.filter((t) => t.status === col.status)}
 				<div class="flex flex-col rounded-xl border border-(--ui-border) bg-(--ui-bg-muted)">
 					<!-- Column header -->
 					<div
@@ -312,6 +363,31 @@
 										{/if}
 									{/each}
 								</ul>
+
+								<div class="mt-2 flex items-center gap-1">
+									<button
+										type="button"
+										aria-pressed={t.priority === 'rush'}
+										class="rounded-md px-1.5 py-0.5 text-[9.5px] font-bold transition-colors
+											{t.priority === 'rush'
+											? 'bg-red-500 text-white'
+											: 'bg-(--ui-bg-accented) text-(--ui-text-muted) hover:text-(--ui-text)'}"
+										onclick={() => setPriority(t, t.priority === 'rush' ? 'normal' : 'rush')}
+									>
+										RUSH
+									</button>
+									<button
+										type="button"
+										aria-pressed={t.priority === 'vip'}
+										class="rounded-md px-1.5 py-0.5 text-[9.5px] font-bold transition-colors
+											{t.priority === 'vip'
+											? 'bg-amber-500 text-white'
+											: 'bg-(--ui-bg-accented) text-(--ui-text-muted) hover:text-(--ui-text)'}"
+										onclick={() => setPriority(t, t.priority === 'vip' ? 'normal' : 'vip')}
+									>
+										VIP
+									</button>
+								</div>
 
 								<!-- Action -->
 								{#if NEXT[t.status]}

@@ -35,6 +35,7 @@
 	import BootSplash from '$lib/components/ui/BootSplash.svelte';
 	import { popovers } from '$lib/stores/popovers.svelte';
 	import { startSystemNotifications } from '$lib/stores/notifications.svelte';
+	import { startRestaurantNotifications } from '$lib/restaurant/live';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { consumePrintCallback } from '$lib/print/native';
 	import { startOwnerFeed } from '$nostr/owner-feed.svelte';
@@ -57,7 +58,8 @@
 			page.url.pathname === '/login' ||
 			page.url.pathname === '/resolve' ||
 			page.url.pathname.startsWith('/setup') ||
-			page.url.pathname.startsWith('/legal')
+			page.url.pathname.startsWith('/legal') ||
+			page.url.pathname.startsWith('/t/')
 	);
 	const isPosRoute = $derived(
 		page.url.pathname === '/pos' || page.url.pathname.startsWith('/pos/')
@@ -117,6 +119,9 @@
 		session.load();
 		tenant.load();
 		dataService.load();
+		// QR table orders / waiter calls / bill requests arrive as signed events;
+		// keep watching for them app-wide and surface them in the bell.
+		startRestaurantNotifications();
 		profile.load();
 		i18n.init();
 		if (session.isAuthenticated) void warmRelays();

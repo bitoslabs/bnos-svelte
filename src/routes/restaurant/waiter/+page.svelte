@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { t } from '$lib/i18n/i18n.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -13,6 +13,13 @@
 	import { relativeTime } from '$lib/utils/format';
 	import type { GloOrder } from '@bitos/bnos-core/glo';
 	import type { Staff } from '$lib/domain';
+	import { RESTAURANT_TYPE } from '$lib/restaurant/types';
+	import {
+		acceptGuestRequest,
+		getPendingGuestRequests,
+		rejectGuestRequest,
+		syncGuestRequests
+	} from '$lib/restaurant/store';
 
 	interface WaiterAssignment {
 		orderId: string;
@@ -21,11 +28,43 @@
 
 	const WAITER_TYPE = 'restaurant.waiter-assignment';
 
+	let tick = $state(0);
+	let timer: ReturnType<typeof setInterval> | undefined;
+
 	onMount(() => {
-		dataSync.pageSync(['commerce.order', 'identity.staff', WAITER_TYPE], {
-			scope: 'restaurant-waiter'
-		});
+		dataSync.pageSync(
+			[
+				'commerce.order',
+				'identity.staff',
+				WAITER_TYPE,
+				RESTAURANT_TYPE.table,
+				RESTAURANT_TYPE.guestRequest
+			],
+			{ scope: 'restaurant-waiter' }
+		);
+		void syncGuestRequests();
+		timer = setInterval(() => {
+			tick++;
+			void syncGuestRequests();
+		}, 20_000);
 	});
+	onDestroy(() => clearInterval(timer));
+
+	const serviceRequests = $derived.by(() => {
+		void tick;
+		return getPendingGuestRequests().filter((request) => request.requestType !== 'order');
+	});
+
+	async function handleRequest(id: string) {
+		const result = await acceptGuestRequest(id);
+		if (result.ok) toast.success(t('restaurant.requestAccepted'));
+		else toast.error(t('restaurant.requestFailed'), result.reason);
+	}
+
+	function dismissRequest(id: string) {
+		rejectGuestRequest(id);
+		toast.info(t('restaurant.requestRejected'));
+	}
 
 	// ── Data ──
 	const allOrders = $derived(glo.all<GloOrder, 'commerce.order'>('commerce.order'));
@@ -203,6 +242,55 @@
 			</button>
 		</div>
 	</div>
+
+	{#if serviceRequests.length > 0}
+		<div
+			class="space-y-2 rounded-xl border border-(--tone-warning-text)/30 bg-(--tone-warning-bg) p-3"
+		>
+			<div
+				class="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-(--tone-warning-text) uppercase"
+			>
+				<Icon name="lucide:bell-ring" class="size-3.5" />
+				{t('restaurant.serviceRequests')}
+			</div>
+			{#each serviceRequests as request (request.id)}
+				<div class="flex items-center gap-2 rounded-lg bg-(--ui-bg-elevated) px-3 py-2">
+					<Icon
+						name={request.requestType === 'request_bill' ? 'lucide:receipt' : 'lucide:bell'}
+						class="size-4 text-(--tone-warning-text)"
+					/>
+					<div class="min-w-0 flex-1 text-[11.5px]">
+						<span class="font-bold">{request.tableName}</span>
+						<span class="text-(--ui-text-muted)">
+							· {request.requestType === 'request_bill'
+								? t('restaurant.requestBill')
+								: t('restaurant.callWaiter')}
+							{request.guestName ? `· ${request.guestName}` : ''} · {relativeTime(
+								request.createdAt
+							)}
+						</span>
+					</div>
+					<Button
+						size="sm"
+						color="primary"
+						variant="soft"
+						onclick={() => handleRequest(request.id)}
+					>
+						{t('restaurant.accept')}
+					</Button>
+					<Button
+						size="icon-sm"
+						variant="ghost"
+						color="error"
+						title={t('restaurant.reject')}
+						onclick={() => dismissRequest(request.id)}
+					>
+						<Icon name="lucide:x" class="size-4" />
+					</Button>
+				</div>
+			{/each}
+		</div>
+	{/if}
 
 	{#if viewMode === 'orders'}
 		<!-- Filters -->

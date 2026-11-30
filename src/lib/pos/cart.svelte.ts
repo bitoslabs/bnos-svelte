@@ -308,6 +308,7 @@ class PosCart {
 		const number = nextReadableNumber({ prefix: 'ORD', scope: tenant.state.locationId });
 		const currency = tenant.state.currency;
 		const totals = this.totals;
+		const settledTableId = this.orderType === 'dine_in' ? this.tableId.trim() : '';
 		const change = Math.max(0, tendered - totals.total);
 		const completedAt = new Date().toISOString();
 		// Bitcoin: snapshot the sats equivalent of the total onto the order so the
@@ -518,6 +519,13 @@ class PosCart {
 			totalSats: saleTotalSats
 		};
 		this.lastCompleted = sale;
+		// A settled dine-in sale closes the table's seating. Non-blocking so a slow
+		// relay/signing path never stalls the POS confirmation.
+		if (settledTableId) {
+			void import('$lib/restaurant/store')
+				.then(({ settleTable }) => settleTable(settledTableId, { tableStatus: 'dirty' }))
+				.catch((error) => console.warn('[pos] table settle failed', error));
+		}
 		this.clear();
 		return sale;
 	}

@@ -299,6 +299,17 @@ export interface OrderBnosExt {
 	btcRateCurrency?: string;
 	/** Cumulative amount refunded against this order (tracks partial refunds). */
 	refundedAmount?: number;
+	/** Restaurant-specific context (table session, QR contribution, station). */
+	restaurant?: {
+		tableSessionId?: string;
+		guestOrder?: boolean;
+		guestPubkey?: string;
+		addedBy?: string;
+		contribution?: boolean;
+		stationId?: string;
+		waiterName?: string;
+		priority?: 'normal' | 'rush' | 'vip';
+	};
 }
 
 /** Standardized order = canonical GLO order, with widened line + bdgo extras. */

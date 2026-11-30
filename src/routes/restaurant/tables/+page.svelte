@@ -1,95 +1,140 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { t } from '$lib/i18n/i18n.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Dialog from '$lib/components/ui/Dialog.svelte';
+	import Badge from '$lib/components/ui/Badge.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import FilterChips from '$lib/components/ui/FilterChips.svelte';
-	import { glo } from '$nostr/store.svelte';
+	import Switch from '$lib/components/ui/Switch.svelte';
+	import TableQrModal from '$lib/components/restaurant/TableQrModal.svelte';
+	import GuestRequestsModal from '$lib/components/restaurant/GuestRequestsModal.svelte';
 	import { dataSync } from '$nostr/sync.svelte';
 	import { tenant } from '$nostr/tenant.svelte';
+	import { session } from '$nostr/session.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
-	import { formatMoney } from '$lib/utils/format';
-
-	// ── Types ──
-	type TableStatus = 'available' | 'occupied' | 'reserved' | 'cleaning';
-	type Table = {
-		id: string;
-		name: string;
-		seats: number;
-		status: TableStatus;
-		area: string;
-		orderInfo?: { number: string; total: number } | null;
-	};
-
-	const TABLE_TYPE = 'restaurant.table';
-	const STORAGE_KEY = 'bnos-os:tables';
-
-	const STATUS_ORDER: TableStatus[] = ['available', 'occupied', 'reserved', 'cleaning'];
+	import { confirm } from '$lib/stores/confirm.svelte';
+	import { formatMoney, relativeTime } from '$lib/utils/format';
+	import {
+		RESTAURANT_TYPE,
+		TABLE_STATUSES,
+		isTableActive,
+		type TableStatus
+	} from '$lib/restaurant/types';
+	import { createTableSessionToken } from '$lib/restaurant/table-qr';
+	import {
+		acceptGuestRequest,
+		activeSessionForTable,
+		closeTableSession,
+		deleteTable,
+		getGuestRequests,
+		getPendingGuestRequests,
+		getTable,
+		getTables,
+		migrateLegacyTables,
+		openTableSession,
+		pendingRequestCountForTable,
+		saveTable,
+		setTableStatus,
+		syncGuestRequests,
+		tableBillSummary
+	} from '$lib/restaurant/store';
 
 	const STATUS_META: Record<
 		TableStatus,
-		{ labelKey: string; dot: string; card: string; badge: string }
+		{
+			labelKey: string;
+			dot: string;
+			card: string;
+			badge: 'neutral' | 'success' | 'info' | 'warning' | 'primary' | 'error';
+		}
 	> = {
 		available: {
 			labelKey: 'restaurant.available',
 			dot: 'bg-emerald-500',
-			card: 'border-emerald-200 dark:border-emerald-900/30 bg-emerald-50 dark:bg-emerald-950/20',
-			badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+			card: 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/30 dark:bg-emerald-950/20',
+			badge: 'success'
 		},
-		occupied: {
-			labelKey: 'restaurant.occupied',
+		seated: {
+			labelKey: 'restaurant.seated',
+			dot: 'bg-blue-500',
+			card: 'border-blue-200 bg-blue-50/70 dark:border-blue-900/30 dark:bg-blue-950/20',
+			badge: 'info'
+		},
+		ordering: {
+			labelKey: 'restaurant.ordering',
+			dot: 'bg-indigo-500',
+			card: 'border-indigo-200 bg-indigo-50/70 dark:border-indigo-900/30 dark:bg-indigo-950/20',
+			badge: 'primary'
+		},
+		waiting_food: {
+			labelKey: 'restaurant.waitingFood',
+			dot: 'bg-violet-500',
+			card: 'border-violet-200 bg-violet-50/70 dark:border-violet-900/30 dark:bg-violet-950/20',
+			badge: 'primary'
+		},
+		eating: {
+			labelKey: 'restaurant.eating',
+			dot: 'bg-teal-500',
+			card: 'border-teal-200 bg-teal-50/70 dark:border-teal-900/30 dark:bg-teal-950/20',
+			badge: 'success'
+		},
+		needs_bill: {
+			labelKey: 'restaurant.needsBill',
 			dot: 'bg-red-500',
-			card: 'border-red-200 dark:border-red-900/30 bg-red-50 dark:bg-red-950/20',
-			badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+			card: 'border-red-200 bg-red-50/70 dark:border-red-900/30 dark:bg-red-950/20',
+			badge: 'error'
+		},
+		dirty: {
+			labelKey: 'restaurant.dirty',
+			dot: 'bg-slate-500',
+			card: 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/30',
+			badge: 'neutral'
 		},
 		reserved: {
 			labelKey: 'restaurant.reserved',
 			dot: 'bg-amber-500',
-			card: 'border-amber-200 dark:border-amber-900/30 bg-amber-50 dark:bg-amber-950/20',
-			badge: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+			card: 'border-amber-200 bg-amber-50/70 dark:border-amber-900/30 dark:bg-amber-950/20',
+			badge: 'warning'
 		},
-		cleaning: {
-			labelKey: 'restaurant.cleaning',
-			dot: 'bg-blue-500',
-			card: 'border-blue-200 dark:border-blue-900/30 bg-blue-50 dark:bg-blue-950/20',
-			badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+		blocked: {
+			labelKey: 'restaurant.blocked',
+			dot: 'bg-zinc-600',
+			card: 'border-zinc-300 bg-zinc-100/70 dark:border-zinc-800 dark:bg-zinc-900/40',
+			badge: 'neutral'
 		}
 	};
 
-	// ── Load tables from glo or localStorage fallback ──
-	function loadTables(): Table[] {
-		const gloData = glo.all<Table>(TABLE_TYPE);
-		if (gloData.length > 0) return gloData.map((g) => g.data);
-		try {
-			const raw = localStorage.getItem(STORAGE_KEY);
-			if (raw) return JSON.parse(raw);
-		} catch {
-			/* noop */
-		}
-		return [];
-	}
-
-	function saveTables(list: Table[]) {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-		for (const t of list) {
-			void glo.upsert(TABLE_TYPE, t, { id: t.id });
-		}
-	}
+	let tick = $state(0);
+	let timer: ReturnType<typeof setInterval> | undefined;
 
 	onMount(() => {
-		dataSync.pageSync([TABLE_TYPE, 'commerce.order'], { scope: 'restaurant-tables' });
+		dataSync.pageSync(
+			[
+				RESTAURANT_TYPE.table,
+				RESTAURANT_TYPE.session,
+				RESTAURANT_TYPE.guestRequest,
+				'commerce.order'
+			],
+			{ scope: 'restaurant-tables' }
+		);
+		migrateLegacyTables();
+		void syncGuestRequests();
+		timer = setInterval(() => {
+			tick++;
+			void syncGuestRequests();
+		}, 20_000);
 	});
+	onDestroy(() => clearInterval(timer));
 
 	// ── State ──
-	let tables = $state<Table[]>(loadTables());
 	let filterStatus = $state<string>('all');
 	let filterArea = $state<string>('all');
 
-	// Add/Edit dialog
 	let dialogOpen = $state(false);
 	let editMode = $state(false);
 	let editId = $state('');
@@ -97,48 +142,128 @@
 	let formSeats = $state(4);
 	let formArea = $state('Main');
 	let formStatus = $state<TableStatus>('available');
+	let formQr = $state(false);
+	let saving = $state(false);
 
-	// Status popover
-	let openPopoverId = $state<string | null>(null);
+	let selectedId = $state<string | null>(null);
+	let detailOpen = $state(false);
+	let qrOpen = $state(false);
+	let requestsOpen = $state(false);
+	let qrTableId = $state<string | null>(null);
+
 	const currency = $derived(tenant.state.currency);
+	const merchantPubkey = $derived(session.pubkey ?? '');
+	const branchId = $derived(tenant.state.locationId ?? '');
 
 	// ── Derived ──
-	const areas = $derived([...new Set(tables.map((t) => t.area || 'Main'))].sort());
+	const tables = $derived.by(() => {
+		// `tick` refreshes elapsed times and re-reads cross-terminal updates.
+		void tick;
+		return getTables();
+	});
 
-	const filteredTables = $derived(
-		tables.filter((t) => {
-			const matchesStatus = filterStatus === 'all' || t.status === filterStatus;
-			const matchesArea = filterArea === 'all' || (t.area || 'Main') === filterArea;
-			return matchesStatus && matchesArea;
-		})
+	const selected = $derived(tables.find((table) => table.id === selectedId) ?? null);
+	const selectedSession = $derived(selected ? activeSessionForTable(selected) : undefined);
+	const selectedBill = $derived(selected ? tableBillSummary(selected) : null);
+	const selectedRequests = $derived(
+		selected
+			? getPendingGuestRequests().filter(
+					(request) => request.tableId === selected.id || request.tableName === selected.name
+				)
+			: []
 	);
 
+	const requests = $derived.by(() => {
+		void tick;
+		return getGuestRequests();
+	});
+	const pendingCount = $derived(requests.filter((request) => request.status === 'pending').length);
+
+	const areas = $derived([...new Set(tables.map((table) => table.area || 'Main'))].sort());
+
 	const stats = $derived.by(() => {
-		const counts = { total: tables.length, available: 0, occupied: 0, reserved: 0, cleaning: 0 };
+		const counts = {
+			total: tables.length,
+			available: 0,
+			active: 0,
+			needsBill: 0,
+			reserved: 0
+		};
 		for (const table of tables) {
 			if (table.status === 'available') counts.available++;
-			else if (table.status === 'occupied') counts.occupied++;
-			else if (table.status === 'reserved') counts.reserved++;
-			else if (table.status === 'cleaning') counts.cleaning++;
+			if (isTableActive(table.status)) counts.active++;
+			if (table.status === 'needs_bill') counts.needsBill++;
+			if (table.status === 'reserved') counts.reserved++;
 		}
 		return counts;
 	});
 
 	const filterChipOptions = $derived([
 		{ value: 'all', label: t('common.all'), count: stats.total },
-		...STATUS_ORDER.map((s) => ({
-			value: s,
-			label: t(STATUS_META[s].labelKey),
-			count: stats[s],
-			dot: STATUS_META[s].dot
-		}))
+		{ value: 'in_use', label: t('restaurant.inUse'), count: stats.active, dot: 'bg-blue-500' },
+		{
+			value: 'available',
+			label: t('restaurant.available'),
+			count: stats.available,
+			dot: 'bg-emerald-500'
+		},
+		{
+			value: 'needs_bill',
+			label: t('restaurant.needsBill'),
+			count: stats.needsBill,
+			dot: 'bg-red-500'
+		},
+		{
+			value: 'reserved',
+			label: t('restaurant.reserved'),
+			count: stats.reserved,
+			dot: 'bg-amber-500'
+		}
 	]);
 
-	const statusOptions = $derived(
-		STATUS_ORDER.map((s) => ({ value: s, label: t(STATUS_META[s].labelKey) }))
+	const filteredTables = $derived(
+		tables.filter((table) => {
+			const matchesStatus =
+				filterStatus === 'all'
+					? true
+					: filterStatus === 'in_use'
+						? isTableActive(table.status)
+						: table.status === filterStatus;
+			const matchesArea = filterArea === 'all' || table.area === filterArea;
+			return matchesStatus && matchesArea;
+		})
 	);
 
-	// ── Actions ──
+	const areaList = $derived.by(() => {
+		const groups: Record<string, typeof filteredTables> = {};
+		for (const table of filteredTables) {
+			const area = table.area || 'Main';
+			(groups[area] ??= []).push(table);
+		}
+		return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+	});
+
+	const statusOptions = $derived(
+		TABLE_STATUSES.map((status) => ({ value: status, label: t(STATUS_META[status].labelKey) }))
+	);
+
+	const qrTable = $derived(getTable(qrTableId) ?? null);
+
+	function statusLabel(status: TableStatus): string {
+		return t(STATUS_META[status].labelKey);
+	}
+
+	function posHref(tableId: string): string {
+		return `${resolve('/pos')}?table=${encodeURIComponent(tableId)}`;
+	}
+
+	function elapsed(iso?: string): string {
+		if (!iso) return '';
+		const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
+		return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+	}
+
+	// ── Table dialog ──
 	function openAdd() {
 		editMode = false;
 		editId = '';
@@ -146,151 +271,124 @@
 		formSeats = 4;
 		formArea = areas[0] ?? 'Main';
 		formStatus = 'available';
+		formQr = false;
 		dialogOpen = true;
 	}
 
-	function openEdit(table: Table) {
+	function openEdit(table: (typeof tables)[number]) {
 		editMode = true;
 		editId = table.id;
 		formName = table.name;
 		formSeats = table.seats;
-		formArea = table.area || 'Main';
+		formArea = table.area;
 		formStatus = table.status;
+		formQr = Boolean(table.qrToken);
 		dialogOpen = true;
+		detailOpen = false;
+		selectedId = null;
 	}
 
-	function saveTable() {
+	async function save() {
 		if (!formName.trim()) {
-			toast.error('Table name required');
+			toast.error(t('restaurant.tableNameRequired'));
 			return;
 		}
-		if (editMode && editId) {
-			tables = tables.map((t) =>
-				t.id === editId
-					? { ...t, name: formName.trim(), seats: formSeats, area: formArea, status: formStatus }
-					: t
-			);
-			toast.success('Table updated');
-		} else {
-			const newTable: Table = {
-				id: crypto.randomUUID(),
-				name: formName.trim(),
+		const existing = editId ? getTable(editId) : undefined;
+		saving = true;
+		try {
+			await saveTable({
+				id: editId || undefined,
+				name: formName,
 				seats: formSeats,
-				area: formArea || 'Main',
+				area: formArea,
 				status: formStatus,
-				orderInfo: null
-			};
-			tables = [newTable, ...tables];
-			toast.success('Table added');
+				qrToken: formQr ? existing?.qrToken || createTableSessionToken() : ''
+			});
+			toast.success(editMode ? t('restaurant.tableUpdated') : t('restaurant.tableAdded'));
+			dialogOpen = false;
+		} finally {
+			saving = false;
 		}
-		saveTables(tables);
-		dialogOpen = false;
 	}
 
-	function deleteTable(id: string) {
-		tables = tables.filter((t) => t.id !== id);
-		glo.remove(TABLE_TYPE, id);
-		saveTables(tables);
-		toast.info('Table deleted');
+	async function remove(table: (typeof tables)[number]) {
+		const ok = await confirm({
+			title: t('restaurant.deleteTableTitle'),
+			message: t('restaurant.deleteTableDesc', { name: table.name }),
+			tone: 'danger',
+			confirmText: t('common.delete')
+		});
+		if (!ok) return;
+		deleteTable(table.id);
+		detailOpen = false;
+		selectedId = null;
+		toast.info(t('restaurant.tableDeleted'));
 	}
 
-	function setStatus(id: string, status: TableStatus) {
-		tables = tables.map((t) => (t.id === id ? { ...t, status } : t));
-		saveTables(tables);
-		openPopoverId = null;
-		toast.success(`Marked ${status}`);
+	async function updateStatus(table: (typeof tables)[number], status: TableStatus) {
+		await setTableStatus(table.id, status);
+		toast.success(`${table.name} · ${statusLabel(status)}`);
 	}
 
-	function seedDemo() {
-		const demo: Table[] = [
-			{
-				id: crypto.randomUUID(),
-				name: 'T1',
-				seats: 2,
-				status: 'available',
-				area: 'Main',
-				orderInfo: null
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'T2',
-				seats: 4,
-				status: 'occupied',
-				area: 'Main',
-				orderInfo: { number: '#1042', total: 28.5 }
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'T3',
-				seats: 4,
-				status: 'available',
-				area: 'Main',
-				orderInfo: null
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'T4',
-				seats: 6,
-				status: 'reserved',
-				area: 'Main',
-				orderInfo: null
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'T5',
-				seats: 2,
-				status: 'cleaning',
-				area: 'Main',
-				orderInfo: null
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'Patio A',
-				seats: 8,
-				status: 'available',
-				area: 'Patio',
-				orderInfo: null
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'Patio B',
-				seats: 8,
-				status: 'occupied',
-				area: 'Patio',
-				orderInfo: { number: '#1043', total: 52.0 }
-			},
-			{
-				id: crypto.randomUUID(),
-				name: 'VIP 1',
-				seats: 10,
-				status: 'reserved',
-				area: 'VIP',
-				orderInfo: null
-			}
+	async function seat(table: (typeof tables)[number]) {
+		await openTableSession({ tableId: table.id, guestCount: table.seats, status: 'open' });
+		await setTableStatus(table.id, 'seated');
+		toast.success(t('restaurant.tableSeated', { name: table.name }));
+	}
+
+	async function requestBill(table: (typeof tables)[number]) {
+		await setTableStatus(table.id, 'needs_bill');
+		toast.info(t('restaurant.billRequested'), table.name);
+	}
+
+	async function closeTable(table: (typeof tables)[number]) {
+		const active = activeSessionForTable(table);
+		const ok = await confirm({
+			title: t('restaurant.closeTableTitle'),
+			message: t('restaurant.closeTableDesc', { name: table.name }),
+			tone: 'warning',
+			confirmText: t('restaurant.closeTable')
+		});
+		if (!ok) return;
+		if (active) await closeTableSession(active.id, { tableStatus: 'dirty' });
+		else await setTableStatus(table.id, 'dirty');
+		toast.info(t('restaurant.tableClosed'), table.name);
+	}
+
+	async function markAvailable(table: (typeof tables)[number]) {
+		await setTableStatus(table.id, 'available');
+		toast.success(t('restaurant.tableAvailable'), table.name);
+	}
+
+	function openQr(table: (typeof tables)[number]) {
+		qrTableId = table.id;
+		qrOpen = true;
+	}
+
+	async function accept(requestId: string) {
+		const result = await acceptGuestRequest(requestId);
+		if (result.ok) toast.success(t('restaurant.requestAccepted'));
+		else toast.error(t('restaurant.requestFailed'), result.reason);
+	}
+
+	async function seedDemo() {
+		const demo = [
+			{ name: 'T1', seats: 2, area: 'Main' },
+			{ name: 'T2', seats: 4, area: 'Main' },
+			{ name: 'T3', seats: 4, area: 'Main' },
+			{ name: 'T4', seats: 6, area: 'Main' },
+			{ name: 'Patio A', seats: 8, area: 'Patio' },
+			{ name: 'Patio B', seats: 8, area: 'Patio' },
+			{ name: 'VIP 1', seats: 10, area: 'VIP' }
 		];
-		tables = demo;
-		saveTables(demo);
-		toast.success('Demo tables added');
+		for (const table of demo) {
+			await saveTable({ ...table, status: 'available' });
+		}
+		toast.success(t('restaurant.demoTablesAdded'));
 	}
-
-	const areaList = $derived(
-		(() => {
-			const groups: Record<string, Table[]> = {};
-			for (const t of filteredTables) {
-				const a = t.area || 'Main';
-				(groups[a] ??= []).push(t);
-			}
-			return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
-		})()
-	);
 </script>
 
 <svelte:head><title>{t('common.appName')} · {t('nav.tables')}</title></svelte:head>
-
-<!-- Click-away for status popover -->
-{#if openPopoverId}
-	<div class="fixed inset-0 z-20" onclick={() => (openPopoverId = null)} role="presentation"></div>
-{/if}
 
 <div class="space-y-4">
 	<!-- Header -->
@@ -299,17 +397,25 @@
 			<h1 class="font-display text-xl font-bold tracking-tight">{t('restaurant.floorTables')}</h1>
 			<p class="text-[12.5px] text-(--ui-text-muted)">{t('restaurant.floorTablesDesc')}</p>
 		</div>
-		<Button color="primary" variant="solid" icon="lucide:plus" onclick={openAdd}
-			>{t('common.add') + ' ' + t('common.table')}</Button
-		>
+		<div class="flex items-center gap-2">
+			<Button variant="subtle" icon="lucide:qr-code" onclick={() => (requestsOpen = true)}>
+				{t('restaurant.guestOrders')}
+				{#if pendingCount > 0}
+					<span class="rounded-full bg-(--tone-error-text) px-1.5 text-[10px] font-bold text-white"
+						>{pendingCount}</span
+					>
+				{/if}
+			</Button>
+			<Button color="primary" variant="solid" icon="lucide:plus" onclick={openAdd}>
+				{t('common.add')}
+				{t('common.table')}
+			</Button>
+		</div>
 	</div>
 
-	<!-- Filter bar -->
+	<!-- Filters -->
 	<div class="flex flex-wrap items-center gap-2">
-		<!-- Status filter chips -->
 		<FilterChips bind:value={filterStatus} options={filterChipOptions} label={t('common.status')} />
-
-		<!-- Area filter -->
 		{#if areas.length > 1}
 			<div class="ml-auto">
 				<Select
@@ -317,7 +423,7 @@
 					value={filterArea}
 					options={[
 						{ value: 'all', label: t('restaurant.allAreas') },
-						...areas.map((a) => ({ value: a, label: a }))
+						...areas.map((area) => ({ value: area, label: area }))
 					]}
 					onchange={(e: Event) => (filterArea = (e.currentTarget as HTMLSelectElement).value)}
 				/>
@@ -325,7 +431,7 @@
 		{/if}
 	</div>
 
-	<!-- Table grid -->
+	<!-- Grid -->
 	{#if tables.length === 0}
 		<EmptyState
 			icon="lucide:armchair"
@@ -333,14 +439,15 @@
 			description={t('restaurant.noTablesDesc')}
 		>
 			{#snippet actions()}
-				<Button color="primary" variant="soft" size="sm" onclick={seedDemo}>Add demo tables</Button>
+				<Button color="primary" variant="soft" size="sm" onclick={seedDemo}
+					>{t('restaurant.addDemoTables')}</Button
+				>
 			{/snippet}
 		</EmptyState>
 	{:else}
 		<div class="space-y-6">
 			{#each areaList as [areaName, areaTables] (areaName)}
 				<div class="space-y-3">
-					<!-- Area label -->
 					<div class="flex items-center gap-2 px-1">
 						<span
 							class="text-[11px] font-extrabold tracking-widest text-(--ui-text-dimmed) uppercase"
@@ -352,117 +459,84 @@
 						>
 					</div>
 
-					<!-- Cards -->
 					<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-						{#each areaTables as tbl (tbl.id)}
-							<div
-								class="focus-ring relative flex min-h-[160px] cursor-pointer flex-col rounded-2xl border p-4 transition-all duration-200 select-none
-								{openPopoverId === tbl.id
-									? 'z-30 scale-[1.02] border-transparent shadow-lg ring-2 ring-primary-500'
-									: 'hover:-translate-y-0.5 hover:shadow-md'}
-								{STATUS_META[tbl.status].card}"
-								role="button"
-								tabindex="0"
-								onclick={() => (openPopoverId = openPopoverId === tbl.id ? null : tbl.id)}
-								onkeydown={(e) =>
-									e.key === 'Enter' && (openPopoverId = openPopoverId === tbl.id ? null : tbl.id)}
+						{#each areaTables as table (table.id)}
+							{@const meta = STATUS_META[table.status]}
+							{@const bill = tableBillSummary(table)}
+							{@const activeSession = activeSessionForTable(table)}
+							{@const pending = pendingRequestCountForTable(table.id, table.name)}
+							<button
+								type="button"
+								class="focus-ring group relative flex min-h-[170px] flex-col rounded-2xl border p-4 text-left transition-all duration-200
+								hover:-translate-y-0.5 hover:shadow-md {meta.card}"
+								onclick={() => {
+									selectedId = table.id;
+									detailOpen = true;
+								}}
 							>
-								<!-- Card top -->
-								<div class="mb-2 flex items-center justify-between">
-									<span class="truncate font-display text-[15px] font-bold">{tbl.name}</span>
-									<span
-										class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase
-										{STATUS_META[tbl.status].badge}"
-									>
-										<span class="size-1.5 rounded-full {STATUS_META[tbl.status].dot}"></span>
-										{t(STATUS_META[tbl.status].labelKey)}
-									</span>
+								<div class="mb-2 flex items-start justify-between gap-2">
+									<span class="truncate font-display text-[15px] font-bold">{table.name}</span>
+									<Badge color={meta.badge}>
+										<span class="size-1.5 rounded-full {meta.dot}"></span>
+										{statusLabel(table.status)}
+									</Badge>
 								</div>
 
-								<!-- Card body -->
-								<div class="flex flex-1 flex-col items-center justify-center py-2">
-									<div class="flex items-center gap-1.5 text-(--ui-text-muted)">
-										<Icon name="lucide:users" class="size-4" />
-										<span class="text-[20px] font-bold text-(--ui-text) tabular-nums"
-											>{tbl.seats}</span
-										>
-										<span class="text-[11px] font-medium">{t('restaurant.seats')}</span>
-									</div>
-									{#if tbl.status === 'occupied' && tbl.orderInfo}
-										<div class="mt-2 rounded-md bg-(--ui-bg-elevated)/80 px-2.5 py-1 text-center">
-											<div class="font-mono text-[11px] font-bold">{tbl.orderInfo.number}</div>
-											<div class="text-[11px] text-(--ui-text-muted)">
-												{formatMoney(tbl.orderInfo.total, currency)}
+								<div class="flex flex-1 flex-col items-center justify-center py-1">
+									{#if activeSession}
+										<div class="text-center">
+											<div class="text-[22px] font-bold text-(--ui-text) tabular-nums">
+												{formatMoney(bill.total, bill.currency || currency)}
+											</div>
+											<div class="text-[10.5px] text-(--ui-text-muted)">
+												{bill.orderCount}
+												{t('restaurant.orders')} · {activeSession.guestCount}
+												{t('restaurant.guests')}
+											</div>
+											<div class="mt-0.5 text-[10px] text-(--ui-text-dimmed)">
+												{elapsed(activeSession.openedAt)}
 											</div>
 										</div>
-									{:else if tbl.status === 'reserved'}
-										<div class="mt-2 text-center text-[11px] text-(--ui-text-muted)">
-											<Icon name="lucide:clock" class="mr-1 inline size-3" />
-											{t('restaurant.reserved')}
+									{:else}
+										<div class="flex items-center gap-1.5 text-(--ui-text-muted)">
+											<Icon name="lucide:users" class="size-4" />
+											<span class="text-[20px] font-bold text-(--ui-text) tabular-nums"
+												>{table.seats}</span
+											>
+											<span class="text-[11px] font-medium">{t('restaurant.seats')}</span>
 										</div>
-									{:else if tbl.status === 'cleaning'}
-										<div class="mt-2 text-center text-[11px] text-(--ui-text-muted)">
-											<Icon name="lucide:sparkles" class="mr-1 inline size-3" />
-											{t('restaurant.cleaning')}…
-										</div>
+										{#if table.status === 'reserved'}
+											<div class="mt-2 text-center text-[11px] text-(--ui-text-muted)">
+												<Icon name="lucide:clock" class="mr-1 inline size-3" />
+												{t('restaurant.reserved')}
+											</div>
+										{:else if table.status === 'dirty'}
+											<div class="mt-2 text-center text-[11px] text-(--ui-text-muted)">
+												<Icon name="lucide:sparkles" class="mr-1 inline size-3" />
+												{t('restaurant.dirty')}
+											</div>
+										{/if}
 									{/if}
 								</div>
 
-								<!-- Status change popover -->
-								{#if openPopoverId === tbl.id}
+								{#if pending > 0}
 									<div
-										class="absolute inset-x-0 bottom-full z-40 mb-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) p-2 shadow-xl"
-										role="menu"
+										class="mt-2 inline-flex items-center justify-center gap-1 rounded-md bg-(--tone-warning-bg) px-2 py-1 text-[10.5px] font-bold text-(--tone-warning-text)"
 									>
-										<div class="mb-1.5 flex items-center justify-between px-1">
-											<span class="text-[11px] font-bold text-(--ui-text-muted)"
-												>{t('restaurant.setStatus')}</span
-											>
-											<div class="flex items-center gap-1">
-												<button
-													type="button"
-													class="grid size-6 place-items-center rounded text-(--ui-text-dimmed) hover:bg-(--ui-bg-accented) hover:text-(--ui-text)"
-													title={t('common.edit')}
-													onclick={(e) => {
-														e.stopPropagation();
-														openEdit(tbl);
-													}}
-												>
-													<Icon name="lucide:pencil" class="size-3.5" />
-												</button>
-												<button
-													type="button"
-													class="grid size-6 place-items-center rounded text-(--tone-error-text) hover:bg-(--tone-error-bg)"
-													title={t('common.delete')}
-													onclick={(e) => {
-														e.stopPropagation();
-														deleteTable(tbl.id);
-													}}
-												>
-													<Icon name="lucide:trash-2" class="size-3.5" />
-												</button>
-											</div>
-										</div>
-										<div class="grid grid-cols-2 gap-1">
-											{#each STATUS_ORDER as status (status)}
-												<button
-													type="button"
-													class="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors hover:bg-(--ui-bg-accented)
-														{tbl.status === status ? 'bg-(--ui-bg-accented) text-(--ui-text)' : 'text-(--ui-text-muted)'}"
-													onclick={(e) => {
-														e.stopPropagation();
-														setStatus(tbl.id, status);
-													}}
-													role="menuitem"
-												>
-													<span class="size-2 rounded-full {STATUS_META[status].dot}"></span>
-													{t(STATUS_META[status].labelKey)}
-												</button>
-											{/each}
-										</div>
+										<Icon name="lucide:bell-ring" class="size-3" />
+										{pending}
+										{t('restaurant.guestRequests')}
 									</div>
 								{/if}
-							</div>
+								{#if table.qrToken}
+									<div
+										class="mt-2 inline-flex items-center gap-1 self-start text-[10px] font-semibold text-(--ui-text-dimmed)"
+									>
+										<Icon name="lucide:qr-code" class="size-3" />
+										{t('restaurant.guestOrdering')}
+									</div>
+								{/if}
+							</button>
 						{/each}
 					</div>
 				</div>
@@ -471,7 +545,7 @@
 	{/if}
 </div>
 
-<!-- Add / Edit Dialog -->
+<!-- Add / Edit dialog -->
 <Dialog
 	bind:open={dialogOpen}
 	title={editMode
@@ -512,11 +586,180 @@
 					(formStatus = (e.currentTarget as HTMLSelectElement).value as TableStatus)}
 			/>
 		</div>
+		<div
+			class="flex items-center justify-between rounded-lg border border-(--ui-border) bg-(--ui-bg-muted) px-3 py-2.5"
+		>
+			<div class="pr-3">
+				<div class="text-[12.5px] font-semibold">{t('restaurant.guestOrdering')}</div>
+				<p class="text-[11px] text-(--ui-text-muted)">{t('restaurant.guestOrderingDesc')}</p>
+			</div>
+			<Switch bind:checked={formQr} label={t('restaurant.guestOrdering')} />
+		</div>
 	</div>
 	{#snippet footer()}
 		<Button variant="ghost" onclick={() => (dialogOpen = false)}>{t('common.cancel')}</Button>
-		<Button color="primary" onclick={saveTable}
+		<Button color="primary" onclick={save} disabled={saving}
 			>{editMode ? t('common.save') : t('common.add') + ' ' + t('common.table')}</Button
 		>
 	{/snippet}
 </Dialog>
+
+<!-- Table detail -->
+<Dialog bind:open={detailOpen} title={selected?.name ?? t('restaurant.tableDetails')} size="lg">
+	{#if selected}
+		{@const meta = STATUS_META[selected.status]}
+		<div class="space-y-4">
+			<div class="flex flex-wrap items-center gap-2">
+				<Badge color={meta.badge}>{statusLabel(selected.status)}</Badge>
+				<span class="text-[11.5px] text-(--ui-text-muted)"
+					>{selected.area} · {selected.seats} {t('restaurant.seats')}</span
+				>
+				{#if selectedSession}
+					<span class="text-[11.5px] text-(--ui-text-muted)">
+						· {selectedSession.guestCount}
+						{t('restaurant.guests')} ·
+						{t('restaurant.opened')}
+						{relativeTime(selectedSession.openedAt)}
+					</span>
+				{/if}
+				{#if selected.qrToken}
+					<Badge color="info">{t('restaurant.guestOrdering')}</Badge>
+				{/if}
+			</div>
+
+			<!-- Bill -->
+			<div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-3">
+				<div class="flex items-center justify-between">
+					<div class="text-[12px] font-bold">{t('restaurant.tableBill')}</div>
+					<div class="text-[12px] font-bold tabular-nums">
+						{formatMoney(selectedBill?.total ?? 0, selectedBill?.currency || currency)}
+					</div>
+				</div>
+				{#if selectedBill && selectedBill.items.length > 0}
+					<ul
+						class="mt-2 max-h-44 space-y-1 overflow-y-auto border-t border-(--ui-border-muted) pt-2"
+					>
+						{#each selectedBill.items as line (line.name)}
+							<li class="flex items-baseline gap-2 text-[11.5px]">
+								<span class="font-bold tabular-nums">×{line.quantity}</span>
+								<span class="flex-1">{line.name}</span>
+								<span class="text-(--ui-text-muted)"
+									>{formatMoney(line.lineTotal, selectedBill.currency || currency)}</span
+								>
+							</li>
+						{/each}
+					</ul>
+					<div
+						class="mt-2 flex items-center justify-between border-t border-(--ui-border-muted) pt-2"
+					>
+						<span class="text-[11px] text-(--ui-text-muted)"
+							>{selectedBill.orderCount} {t('restaurant.orders')}</span
+						>
+						<span class="text-[12px] font-bold tabular-nums"
+							>{formatMoney(selectedBill.total, selectedBill.currency || currency)}</span
+						>
+					</div>
+				{:else}
+					<p class="mt-2 text-[11.5px] text-(--ui-text-muted)">{t('restaurant.noActiveBill')}</p>
+				{/if}
+			</div>
+
+			<!-- Guest requests -->
+			{#if selectedRequests.length > 0}
+				<div class="space-y-2">
+					<div class="text-[12px] font-bold">{t('restaurant.guestRequests')}</div>
+					{#each selectedRequests as request (request.id)}
+						<div
+							class="flex items-center gap-2 rounded-lg border border-(--tone-warning-text)/30 bg-(--tone-warning-bg) px-3 py-2"
+						>
+							<Icon name="lucide:bell-ring" class="size-4 text-(--tone-warning-text)" />
+							<div class="min-w-0 flex-1 text-[11.5px]">
+								<span class="font-semibold">{request.guestName || t('restaurant.guest')}</span>
+								<span class="text-(--ui-text-muted)">
+									· {request.requestType === 'order'
+										? t('restaurant.guestOrder')
+										: request.requestType === 'call_waiter'
+											? t('restaurant.callWaiter')
+											: t('restaurant.requestBill')}
+								</span>
+							</div>
+							<Button size="sm" color="primary" variant="soft" onclick={() => accept(request.id)}>
+								{t('restaurant.accept')}
+							</Button>
+						</div>
+					{/each}
+				</div>
+			{/if}
+
+			<!-- Actions -->
+			<div class="grid grid-cols-2 gap-2">
+				{#if !selectedSession}
+					<Button variant="subtle" icon="lucide:user-check" onclick={() => seat(selected)}>
+						{t('restaurant.seatTable')}
+					</Button>
+				{/if}
+				<Button variant="subtle" icon="lucide:shopping-cart" href={posHref(selected.id)}>
+					{t('restaurant.addOrder')}
+				</Button>
+				<Button variant="subtle" icon="lucide:qr-code" onclick={() => openQr(selected)}>
+					{t('restaurant.tableQr')}
+				</Button>
+				{#if selectedSession}
+					<Button variant="subtle" icon="lucide:receipt" onclick={() => requestBill(selected)}>
+						{t('restaurant.requestBill')}
+					</Button>
+					<Button
+						color="primary"
+						variant="soft"
+						icon="lucide:circle-check"
+						onclick={() => closeTable(selected)}
+					>
+						{t('restaurant.closeTable')}
+					</Button>
+				{:else if selected.status === 'dirty'}
+					<Button variant="subtle" icon="lucide:sparkles" onclick={() => markAvailable(selected)}>
+						{t('restaurant.markAvailable')}
+					</Button>
+				{/if}
+			</div>
+
+			<!-- Status quick set -->
+			<div>
+				<div class="mb-1.5 text-[11px] font-bold tracking-wider text-(--ui-text-dimmed) uppercase">
+					{t('restaurant.setStatus')}
+				</div>
+				<div class="flex flex-wrap gap-1.5">
+					{#each TABLE_STATUSES as status (status)}
+						<button
+							type="button"
+							class="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors
+								{selected.status === status
+								? 'border-primary-500/40 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+								: 'border-(--ui-border) text-(--ui-text-muted) hover:bg-(--ui-bg-accented)'}"
+							onclick={() => updateStatus(selected, status)}
+						>
+							<span class="size-2 rounded-full {STATUS_META[status].dot}"></span>
+							{statusLabel(status)}
+						</button>
+					{/each}
+				</div>
+			</div>
+
+			<div class="flex items-center justify-between border-t border-(--ui-border-muted) pt-3">
+				<Button
+					size="sm"
+					variant="ghost"
+					color="error"
+					icon="lucide:trash-2"
+					onclick={() => remove(selected)}>{t('common.delete')}</Button
+				>
+				<Button size="sm" variant="ghost" icon="lucide:pencil" onclick={() => openEdit(selected)}>
+					{t('common.edit')}
+				</Button>
+			</div>
+		</div>
+	{/if}
+</Dialog>
+
+<TableQrModal bind:open={qrOpen} table={qrTable} {merchantPubkey} {branchId} />
+<GuestRequestsModal bind:open={requestsOpen} {requests} {currency} />

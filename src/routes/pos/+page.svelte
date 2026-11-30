@@ -4,6 +4,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
 	import NumberInput from '$lib/components/ui/NumberInput.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Dialog from '$lib/components/ui/Dialog.svelte';
@@ -75,6 +76,14 @@
 	import PaymentQrDialog from '$lib/components/pos/PaymentQrDialog.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { RESTAURANT_TYPE } from '$lib/restaurant/types';
+	import {
+		activeSessionForTable,
+		getTable,
+		getTables,
+		tableBillSummary
+	} from '$lib/restaurant/store';
 	import {
 		loadGeneralSettings,
 		loadHardwareSettings,
@@ -152,7 +161,9 @@
 				TYPE.promotion,
 				TYPE.coupon,
 				TYPE.refund,
-				TYPE.loyaltyPoints
+				TYPE.loyaltyPoints,
+				RESTAURANT_TYPE.table,
+				RESTAURANT_TYPE.session
 			],
 			{ scope: 'pos' }
 		);
@@ -174,6 +185,32 @@
 			window.clearInterval(timer);
 			window.removeEventListener(WORKSPACE_SETTINGS_SYNC_EVENT, onWorkspaceSettingsSync);
 		};
+	});
+
+	// ── Restaurant table context ──
+	let pendingTable = $state(page.url.searchParams.get('table') ?? '');
+	const restaurantTables = $derived(getTables());
+	const tableOptions = $derived([
+		{ value: '', label: t('restaurant.selectTable') },
+		...restaurantTables.map((table) => ({
+			value: table.name,
+			label: `${table.name} · ${table.area}${
+				activeSessionForTable(table) ? ` · ${t('restaurant.occupied')}` : ''
+			}`
+		}))
+	]);
+	const selectedTable = $derived(getTable(cart.tableId));
+	const selectedTableBill = $derived(selectedTable ? tableBillSummary(selectedTable) : null);
+
+	$effect(() => {
+		const target = pendingTable;
+		if (!target) return;
+		const table = getTable(target);
+		if (!table) return;
+		cart.setOrderType('dine_in');
+		cart.setTable(table.name);
+		cart.setCovers(table.seats);
+		pendingTable = '';
 	});
 
 	// ── Promotions ──
@@ -2603,22 +2640,44 @@
 						</div>
 					{/if}
 					{#if cart.orderType === 'dine_in'}
-						<div class="grid grid-cols-2 gap-2">
-							<Input
-								bind:value={cart.tableId}
-								icon="lucide:layout-grid"
-								placeholder={t('common.table')}
-								class="w-full"
-							/>
-							<Input
-								type="number"
-								min="1"
-								value={cart.covers}
-								oninput={(e) => cart.setCovers(Number((e.target as HTMLInputElement).value))}
-								icon="lucide:users"
-								placeholder="Covers"
-								class="w-full"
-							/>
+						<div class="space-y-1.5">
+							<div class="grid grid-cols-2 gap-2">
+								<Select
+									bind:value={cart.tableId}
+									options={tableOptions}
+									aria-label={t('common.table')}
+									class="w-full"
+								/>
+								<Input
+									type="number"
+									min="1"
+									value={cart.covers}
+									oninput={(e) => cart.setCovers(Number((e.target as HTMLInputElement).value))}
+									icon="lucide:users"
+									placeholder="Covers"
+									class="w-full"
+								/>
+							</div>
+							{#if selectedTableBill && selectedTableBill.orderCount > 0}
+								<div
+									class="flex items-center justify-between rounded-md bg-(--ui-bg-muted) px-2 py-1 text-[10.5px] text-(--ui-text-muted)"
+								>
+									<span>{t('restaurant.openTableBill')}</span>
+									<span class="font-bold text-(--ui-text)"
+										>{formatMoney(
+											selectedTableBill.total,
+											selectedTableBill.currency || currency
+										)}</span
+									>
+								</div>
+							{:else if restaurantTables.length === 0}
+								<a
+									href={resolve('/restaurant/tables')}
+									class="block rounded-md bg-(--ui-bg-muted) px-2 py-1 text-[10.5px] font-semibold text-primary-600 dark:text-primary-400"
+								>
+									{t('restaurant.setupTables')}
+								</a>
+							{/if}
 						</div>
 					{/if}
 					<button
