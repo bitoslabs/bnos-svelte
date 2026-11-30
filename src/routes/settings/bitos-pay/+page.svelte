@@ -969,6 +969,7 @@
 									>
 										Copy
 									</Button>
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- external BitOS Pay URL -->
 									<a
 										href={link.url}
 										target="_blank"
@@ -977,6 +978,7 @@
 									>
 										Open ↗
 									</a>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
 									<Button
 										size="sm"
 										color="error"
@@ -1086,6 +1088,7 @@
 									{payment.status}
 								</span>
 								{#if payment.checkout_url && payment.status === 'PENDING'}
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- external BitOS Pay checkout URL -->
 									<a
 										href={payment.checkout_url}
 										target="_blank"
@@ -1094,6 +1097,7 @@
 									>
 										Checkout ↗
 									</a>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
 								{/if}
 								{#if payment.status === 'PENDING' || payment.status === 'CREATED'}
 									<Button
