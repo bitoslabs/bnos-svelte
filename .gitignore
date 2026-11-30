@@ -30,4 +30,5 @@ test-results
 
 .kilo/
 .zcode/
+.delta/
 .docs
