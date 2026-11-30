@@ -339,7 +339,9 @@
 				bitosPay.load();
 				const conn = bitosPay.connection;
 				if (!conn || !conn.apiKey) {
-					throw new Error('Connect BitOS Pay and save a sandbox API key in Settings → BitOS Pay first');
+					throw new Error(
+						'Connect BitOS Pay and save a sandbox API key in Settings → BitOS Pay first'
+					);
 				}
 				const merchant = await loadBitosPayMerchant({
 					baseUrl: conn.baseUrl,
@@ -351,7 +353,10 @@
 				testStatus = 'success';
 				verifiedSnapshot = providerFieldsSnapshot();
 				testResult = `✓ ${merchant.name} (${merchant.id}) · auto-confirms via BitOS Pay`;
-				toast.success('BitOS Pay verified', `POS Lightning checkout will create payment intents for ${merchant.name}.`);
+				toast.success(
+					'BitOS Pay verified',
+					`POS Lightning checkout will create payment intents for ${merchant.name}.`
+				);
 				return;
 			}
 			if (lightningProvider === 'lnaddress' && !lightningAddress)
@@ -1088,7 +1093,9 @@
 				{#if bitosPay.liveConnection}
 					<div class="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-[12px]">
 						<div class="flex items-center gap-2">
-							<span class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
+							<span
+								class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400"
+							>
 								LIVE · SELF-HOSTED
 							</span>
 							<p class="font-semibold text-(--ui-text)">{bitosPay.liveConnection.merchantName}</p>
@@ -1098,12 +1105,15 @@
 						</p>
 					</div>
 					<p class="text-[11px] text-(--ui-text-dimmed)">
-						POS Lightning sales will create LIVE payment intents on this workspace's self-hosted BitOS Pay.
+						POS Lightning sales will create LIVE payment intents on this workspace's self-hosted
+						BitOS Pay.
 					</p>
 				{:else if bitosPay.liveStatus?.configured && bitosPay.liveStatus.merchant}
 					<div class="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-[12px]">
 						<div class="flex items-center gap-2">
-							<span class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
+							<span
+								class="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400"
+							>
 								LIVE · SERVER PROXY
 							</span>
 							<p class="font-semibold text-(--ui-text)">{bitosPay.liveStatus.merchant.name}</p>
@@ -1113,7 +1123,8 @@
 						</p>
 					</div>
 					<p class="text-[11px] text-(--ui-text-dimmed)">
-						Real Lightning payments run through the BNOS server proxy; bp_live_ never reaches the browser.
+						Real Lightning payments run through the BNOS server proxy; bp_live_ never reaches the
+						browser.
 					</p>
 				{:else}
 					<p class="text-[12px] text-(--tone-warning-text)">
@@ -1136,7 +1147,8 @@
 						</p>
 					</div>
 					<p class="text-[11px] text-(--ui-text-dimmed)">
-						POS Lightning sales will create BitOS Pay sandbox payment intents and auto-confirm when settled.
+						POS Lightning sales will create BitOS Pay sandbox payment intents and auto-confirm when
+						settled.
 					</p>
 				{:else}
 					<p class="text-[12px] text-(--tone-warning-text)">

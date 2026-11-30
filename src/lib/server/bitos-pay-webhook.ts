@@ -54,7 +54,11 @@ export function verifyBitosPayWebhook(input: {
 }): VerifiedWebhookEvent {
 	const secret = input.secret.trim();
 	if (!secret) {
-		throw new WebhookVerificationError('WEBHOOK_NOT_CONFIGURED', 'Webhook secret is not configured', 503);
+		throw new WebhookVerificationError(
+			'WEBHOOK_NOT_CONFIGURED',
+			'Webhook secret is not configured',
+			503
+		);
 	}
 	const eventIdHeader = getHeader(input.headers, 'bitos-pay-event-id');
 	const timestampHeader = getHeader(input.headers, 'bitos-pay-timestamp');
@@ -62,7 +66,10 @@ export function verifyBitosPayWebhook(input: {
 	const previousSignatureHeader = getHeader(input.headers, 'bitos-pay-signature-previous');
 
 	if (!eventIdHeader || !timestampHeader || !signatureHeader) {
-		throw new WebhookVerificationError('WEBHOOK_MISSING_HEADERS', 'Missing BitOS Pay signature headers');
+		throw new WebhookVerificationError(
+			'WEBHOOK_MISSING_HEADERS',
+			'Missing BitOS Pay signature headers'
+		);
 	}
 
 	const timestampSec = Number.parseInt(timestampHeader, 10);
@@ -73,7 +80,10 @@ export function verifyBitosPayWebhook(input: {
 	const nowSec = input.nowSeconds ?? Math.floor(Date.now() / 1000);
 	const maxSkew = input.maxSkewSeconds ?? MAX_WEBHOOK_SKEW_SECONDS;
 	if (Math.abs(nowSec - timestampSec) > maxSkew) {
-		throw new WebhookVerificationError('WEBHOOK_STALE_TIMESTAMP', 'Webhook timestamp outside allowed window');
+		throw new WebhookVerificationError(
+			'WEBHOOK_STALE_TIMESTAMP',
+			'Webhook timestamp outside allowed window'
+		);
 	}
 
 	const expectedPrimary = signPayload(secret, timestampHeader, input.rawBody);
@@ -88,18 +98,29 @@ export function verifyBitosPayWebhook(input: {
 	}
 
 	if (!valid) {
-		throw new WebhookVerificationError('WEBHOOK_INVALID_SIGNATURE', 'Webhook signature verification failed');
+		throw new WebhookVerificationError(
+			'WEBHOOK_INVALID_SIGNATURE',
+			'Webhook signature verification failed'
+		);
 	}
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(input.rawBody);
 	} catch {
-		throw new WebhookVerificationError('WEBHOOK_INVALID_JSON', 'Webhook body is not valid JSON', 400);
+		throw new WebhookVerificationError(
+			'WEBHOOK_INVALID_JSON',
+			'Webhook body is not valid JSON',
+			400
+		);
 	}
 
 	if (!parsed || typeof parsed !== 'object') {
-		throw new WebhookVerificationError('WEBHOOK_INVALID_BODY', 'Webhook payload must be an object', 400);
+		throw new WebhookVerificationError(
+			'WEBHOOK_INVALID_BODY',
+			'Webhook payload must be an object',
+			400
+		);
 	}
 	const event = parsed as VerifiedWebhookEvent;
 	if (typeof event.id !== 'string' || event.id !== eventIdHeader) {
@@ -109,7 +130,11 @@ export function verifyBitosPayWebhook(input: {
 		);
 	}
 	if (typeof event.type !== 'string' || !event.type) {
-		throw new WebhookVerificationError('WEBHOOK_INVALID_BODY', 'Webhook event type is missing', 400);
+		throw new WebhookVerificationError(
+			'WEBHOOK_INVALID_BODY',
+			'Webhook event type is missing',
+			400
+		);
 	}
 
 	return event;

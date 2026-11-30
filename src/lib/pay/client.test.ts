@@ -211,9 +211,9 @@ describe('BitOS Pay sync client', () => {
 	});
 
 	it('loads merchant profile for connection verification', async () => {
-		const fetchImpl = vi.fn().mockResolvedValue(
-			json({ id: 'mer_1', name: 'Jan cafe', status: 'ACTIVE' })
-		);
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValue(json({ id: 'mer_1', name: 'Jan cafe', status: 'ACTIVE' }));
 		const merchant = await loadBitosPayMerchant({
 			baseUrl: 'https://pay.example',
 			apiKey: 'bp_test_secret',
