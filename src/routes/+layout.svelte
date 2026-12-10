@@ -371,7 +371,7 @@
 	<RemoteSignerBanner />
 	<AiCopilotDrawer />
 	<AiTopupModal />
-	{#if !isPosRoute}
+	{#if !isPosRoute && page.url.pathname !== '/assistant'}
 		<AiFab />
 	{/if}
 {/if}

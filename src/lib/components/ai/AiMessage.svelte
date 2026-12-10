@@ -3,9 +3,16 @@
 	import { cn } from '$lib/utils/cn';
 	import { parseAiMarkdown, parseAiInline, type AiInline } from '$lib/ai/markdown';
 
-	let { content, class: cls }: { content: string; class?: string } = $props();
+	let {
+		content,
+		class: cls,
+		size = 'md'
+	}: { content: string; class?: string; size?: 'sm' | 'md' | 'lg' } = $props();
 
 	const blocks = $derived(parseAiMarkdown(content));
+	const sizeClass = $derived(
+		size === 'lg' ? 'text-[15px] leading-relaxed' : size === 'sm' ? 'text-[12px]' : 'text-[13px]'
+	);
 	const headingSize = [
 		'',
 		'text-[15px]',
@@ -40,7 +47,7 @@
 {/snippet}
 <!-- eslint-enable svelte/no-navigation-without-resolve -->
 
-<div class={cn('space-y-2 text-[13px] leading-relaxed text-(--ui-text-muted)', cls)}>
+<div class={cn('space-y-2 leading-relaxed text-(--ui-text-muted)', sizeClass, cls)}>
 	{#each blocks as block, i (i)}
 		{#if block.type === 'heading'}
 			<svelte:element

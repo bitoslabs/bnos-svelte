@@ -121,7 +121,7 @@ class AiAssistantStore {
 		this.busy = true;
 
 		try {
-			const scoped = buildScopedBusinessContext();
+			const scoped = await buildScopedBusinessContext();
 			this.lastTraces = scoped.traces;
 			const mode = aiSettings.state.mode;
 

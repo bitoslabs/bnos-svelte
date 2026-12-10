@@ -9,6 +9,7 @@
  */
 import type { GloOrder } from '@bitos/bnos-core/glo';
 import { glo } from '$nostr/store.svelte';
+import { dataSync } from '$nostr/sync.svelte';
 import { tenant } from '$nostr/tenant.svelte';
 import { i18n } from '$lib/i18n/i18n.svelte';
 import {
@@ -98,7 +99,41 @@ function statusOf(row: { data: unknown }): string {
 	return typeof data?.status === 'string' ? data.status.toLowerCase() : '';
 }
 
-export function buildScopedBusinessContext(): ScopedBusinessContext {
+async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) return true;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	return predicate();
+}
+
+/**
+ * Hydration is asynchronous (IndexedDB → reactive store). Without waiting, the
+ * very first AI request would summarize empty arrays and report a false “no
+ * sales” answer. If nothing is cached after hydration, pull operational data
+ * from relays once so the model sees current records.
+ */
+async function ensureContextData(types: string[]): Promise<void> {
+	for (const type of types) glo.hydrate(type);
+	const ready = () => types.every((type) => glo.isHydrated(type));
+	await waitFor(ready, 1200);
+
+	if (ready() && types.some((type) => glo.all<unknown>(type).length > 0)) return;
+
+	try {
+		await dataSync.syncTypes(types, {
+			scope: 'ai-context',
+			cooldownMs: 15_000,
+			silent: false
+		});
+	} catch {
+		/* offline or no relay access — fall back to whatever is cached */
+	}
+	await waitFor(ready, 600);
+}
+
+export async function buildScopedBusinessContext(): Promise<ScopedBusinessContext> {
 	const traces: AiContextTrace[] = [];
 	const lines: string[] = [];
 	const counts: AiContextCounts = {
@@ -176,7 +211,7 @@ export function buildScopedBusinessContext(): ScopedBusinessContext {
 		wantedTypes.add(TYPE.loyaltyPoints);
 	}
 	if (!access.obp) wantedTypes.add(TYPE.purchaseOrder);
-	for (const type of wantedTypes) glo.hydrate(type);
+	await ensureContextData([...wantedTypes]);
 
 	if (access.sales) {
 		lines.push(blockedLine('Sales', access.sales));

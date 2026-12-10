@@ -3,6 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import BnosMark from '$lib/components/BnosMark.svelte';
 	import AiMessage from './AiMessage.svelte';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
@@ -33,6 +34,7 @@
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let cameraInput = $state<HTMLInputElement | null>(null);
 	let messagesEl = $state<HTMLDivElement | null>(null);
+	let composerEl = $state<HTMLTextAreaElement | null>(null);
 	let expanded = $state(false);
 	let recording = $state(false);
 	let speech: SpeechRecognitionLike | null = null;
@@ -97,8 +99,18 @@
 	$effect(() => {
 		void aiAssistant.messages.length;
 		void aiAssistant.busy;
+		void aiAssistant.messages.reduce((total, message) => total + message.content.length, 0);
 		void tick().then(() => {
 			if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+		});
+	});
+
+	// Focus the composer as soon as the panel opens so users can type
+	// immediately (the FAB/header button is always an explicit user action).
+	$effect(() => {
+		if (!aiAssistant.open) return;
+		untrack(() => {
+			void tick().then(() => composerEl?.focus());
 		});
 	});
 
@@ -230,9 +242,9 @@
 	>
 		<header class="flex items-start gap-2.5 border-b border-(--ui-border-muted) px-4 py-3">
 			<div
-				class="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-500/15 text-primary-500"
+				class="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-500/10 text-(--ui-text)"
 			>
-				<Icon name="lucide:sparkles" class="size-4.5" />
+				<BnosMark class="size-5" />
 			</div>
 			<div class="min-w-0 flex-1">
 				<div class="flex items-center gap-1.5">
@@ -263,6 +275,15 @@
 			>
 				<Icon name={expanded ? 'lucide:minimize-2' : 'lucide:maximize-2'} class="size-4" />
 			</button>
+			<a
+				href={resolve('/assistant')}
+				onclick={() => aiAssistant.toggleDrawer(false)}
+				class="grid size-7 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text)"
+				aria-label={t('ai.openFull')}
+				title={t('ai.openFull')}
+			>
+				<Icon name="lucide:external-link" class="size-4" />
+			</a>
 			<a
 				href={resolve('/settings/ai')}
 				class="grid size-7 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text)"
@@ -415,9 +436,9 @@
 						{:else}
 							<div class="flex gap-2">
 								<div
-									class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/15 text-primary-500"
+									class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10 text-(--ui-text)"
 								>
-									<Icon name="lucide:sparkles" class="size-3.5" />
+									<BnosMark class="size-4" />
 								</div>
 								<div class="min-w-0 flex-1">
 									{#if message.content}
@@ -457,6 +478,24 @@
 							</div>
 						{/if}
 					{/each}
+					{#if aiAssistant.busy && aiAssistant.messages[aiAssistant.messages.length - 1]?.role === 'user'}
+						<div class="flex gap-2">
+							<div
+								class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10"
+							>
+								<BnosMark class="size-4" />
+							</div>
+							<div class="flex items-center gap-1.5 py-1">
+								<span class="size-1.5 animate-pulse rounded-full bg-primary-500"></span>
+								<span
+									class="size-1.5 animate-pulse rounded-full bg-primary-500 [animation-delay:120ms]"
+								></span>
+								<span
+									class="size-1.5 animate-pulse rounded-full bg-primary-500 [animation-delay:240ms]"
+								></span>
+							</div>
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -488,6 +527,7 @@
 				class="rounded-2xl border border-(--ui-border) bg-(--ui-bg-muted) transition-colors focus-within:border-primary-500/50"
 			>
 				<textarea
+					bind:this={composerEl}
 					bind:value={prompt}
 					onkeydown={onKeydown}
 					rows="2"

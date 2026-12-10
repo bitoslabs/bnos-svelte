@@ -62,6 +62,7 @@ export interface RoutePermission {
  * non-admin) from editing their Nostr profile or device appearance.
  */
 export const selfServiceRoutes = new Set([
+	'/assistant',
 	'/profile',
 	'/settings',
 	'/settings/profile',
