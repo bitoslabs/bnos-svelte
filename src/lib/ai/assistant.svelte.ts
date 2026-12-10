@@ -41,11 +41,41 @@ export interface AiChatMessage {
 	traces?: AiContextTrace[];
 }
 
+export interface AiSession {
+	id: string;
+	title: string;
+	createdAt: string;
+	updatedAt: string;
+	pinned?: boolean;
+	messages: AiChatMessage[];
+}
+
 export interface ConnectionTestResult {
 	ok: boolean;
 	status: 'connected' | 'invalid_key' | 'cors_blocked' | 'unreachable' | 'missing_key';
 	message: string;
 	latencyMs?: number;
+}
+
+const SESSIONS_KEY = 'bnos-os:ai-sessions';
+const PROMPTS_KEY = 'bnos-os:ai-prompts';
+const MAX_SESSIONS = 100;
+const MAX_PROMPTS = 50;
+const UNTITLED = 'New chat';
+
+function deriveTitle(text: string): string {
+	const clean = text.replace(/\s+/g, ' ').trim();
+	return clean.length > 48 ? `${clean.slice(0, 48).trimEnd()}…` : clean || UNTITLED;
+}
+
+function isSession(value: unknown): value is AiSession {
+	if (!value || typeof value !== 'object') return false;
+	const session = value as Record<string, unknown>;
+	return (
+		typeof session.id === 'string' &&
+		typeof session.title === 'string' &&
+		Array.isArray(session.messages)
+	);
 }
 
 const SYSTEM_HINT =
@@ -88,7 +118,47 @@ class AiAssistantStore {
 	busy = $state(false);
 	messages = $state<AiChatMessage[]>([]);
 	lastTraces = $state<AiContextTrace[]>([]);
+	sessions = $state<AiSession[]>([]);
+	activeSessionId = $state<string | null>(null);
+	promptHistory = $state<string[]>([]);
 	#abortController: AbortController | null = null;
+	#loaded = false;
+
+	init() {
+		if (this.#loaded || !browser) return;
+		this.#loaded = true;
+		try {
+			const raw = localStorage.getItem(SESSIONS_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw) as unknown;
+				if (Array.isArray(parsed)) {
+					this.sessions = parsed
+						.filter(isSession)
+						.filter((session) => session.messages.length > 0)
+						.slice(0, MAX_SESSIONS);
+				}
+			}
+		} catch {
+			/* ignore malformed storage */
+		}
+		try {
+			const raw = localStorage.getItem(PROMPTS_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw) as unknown;
+				if (Array.isArray(parsed)) {
+					this.promptHistory = parsed
+						.filter((prompt): prompt is string => typeof prompt === 'string')
+						.slice(0, MAX_PROMPTS);
+				}
+			}
+		} catch {
+			/* ignore malformed storage */
+		}
+		if (this.sessions.length) {
+			const latest = [...this.sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+			this.activate(latest.id);
+		}
+	}
 
 	toggleDrawer(next?: boolean) {
 		this.open = next ?? !this.open;
@@ -98,10 +168,140 @@ class AiAssistantStore {
 		this.#abortController?.abort();
 	}
 
-	clearChat() {
-		this.#abortController?.abort();
+	newSession(): string {
+		const active = this.findSession(this.activeSessionId);
+		if (active && active.messages.length === 0) {
+			this.messages = [];
+			this.lastTraces = [];
+			return active.id;
+		}
+		this.syncActive();
+		const id = makeId('chat');
+		const now = new Date().toISOString();
+		const session: AiSession = {
+			id,
+			title: '',
+			createdAt: now,
+			updatedAt: now,
+			messages: []
+		};
+		this.sessions = [session, ...this.sessions].slice(0, MAX_SESSIONS);
+		this.activeSessionId = id;
 		this.messages = [];
 		this.lastTraces = [];
+		this.persist();
+		return id;
+	}
+
+	clearChat() {
+		this.#abortController?.abort();
+		this.newSession();
+	}
+
+	switchSession(id: string) {
+		if (id === this.activeSessionId) return;
+		if (!this.findSession(id)) return;
+		if (this.busy) this.cancel();
+		this.syncActive();
+		this.activate(id);
+	}
+
+	renameSession(id: string, title: string) {
+		const session = this.findSession(id);
+		if (!session) return;
+		session.title = title.trim().slice(0, 80);
+		session.updatedAt = new Date().toISOString();
+		this.persist();
+	}
+
+	togglePin(id: string) {
+		const session = this.findSession(id);
+		if (!session) return;
+		session.pinned = !session.pinned;
+		this.persist();
+	}
+
+	deleteSession(id: string) {
+		const wasActive = id === this.activeSessionId;
+		this.sessions = this.sessions.filter((session) => session.id !== id);
+		if (wasActive) {
+			this.activeSessionId = null;
+			this.messages = [];
+			this.lastTraces = [];
+			const next = this.mostRecentSession();
+			if (next) this.activate(next.id);
+		}
+		this.persist();
+	}
+
+	private findSession(id: string | null): AiSession | undefined {
+		if (!id) return undefined;
+		return this.sessions.find((session) => session.id === id);
+	}
+
+	private mostRecentSession(): AiSession | null {
+		if (!this.sessions.length) return null;
+		return [...this.sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+	}
+
+	private activate(id: string) {
+		const session = this.findSession(id);
+		if (!session) return;
+		this.activeSessionId = id;
+		this.messages = session.messages.slice();
+		this.lastTraces = [];
+	}
+
+	private syncActive() {
+		const session = this.findSession(this.activeSessionId);
+		if (!session) return;
+		session.messages = this.messages.slice();
+		session.updatedAt = new Date().toISOString();
+		if (!session.title.trim()) {
+			const firstUser = this.messages.find(
+				(message) => message.role === 'user' && message.content.trim().length > 0
+			);
+			if (firstUser) session.title = deriveTitle(firstUser.content);
+		}
+		this.persist();
+	}
+
+	private recordPrompt(text: string) {
+		const clean = text.trim();
+		if (!clean) return;
+		this.promptHistory = [clean, ...this.promptHistory.filter((prompt) => prompt !== clean)].slice(
+			0,
+			MAX_PROMPTS
+		);
+		try {
+			localStorage.setItem(PROMPTS_KEY, JSON.stringify(this.promptHistory));
+		} catch {
+			/* storage unavailable */
+		}
+	}
+
+	private persist() {
+		try {
+			localStorage.setItem(SESSIONS_KEY, JSON.stringify(this.sessions));
+			return;
+		} catch {
+			/* likely quota exceeded — retry without image payloads below */
+		}
+		try {
+			const slim = this.sessions.map((session) => ({
+				...session,
+				messages: session.messages.map((message) => ({
+					...message,
+					attachments: message.attachments?.map((attachment) => ({
+						...attachment,
+						dataUrl: ''
+					}))
+				}))
+			}));
+			localStorage.setItem(SESSIONS_KEY, JSON.stringify(slim));
+		} catch {
+			/* storage unavailable */
+		}
 	}
 
 	async sendMessage(rawPrompt: string, attachments: AiAttachment[] = []) {
@@ -113,6 +313,9 @@ class AiAssistantStore {
 			(attachments.length
 				? 'Analyze the attached image and suggest next steps.'
 				: 'Give me a business summary.');
+
+		if (!this.findSession(this.activeSessionId)) this.newSession();
+		this.recordPrompt(displayPrompt);
 
 		this.messages = [
 			...this.messages,
@@ -213,6 +416,7 @@ class AiAssistantStore {
 		} finally {
 			this.busy = false;
 			if (this.#abortController === controller) this.#abortController = null;
+			this.syncActive();
 		}
 	}
 

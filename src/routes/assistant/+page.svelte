@@ -4,6 +4,7 @@
 	import BnosMark from '$lib/components/BnosMark.svelte';
 	import AiMessage from '$lib/components/ai/AiMessage.svelte';
 	import AiArtifactsPanel from '$lib/components/ai/AiArtifactsPanel.svelte';
+	import AiSessionList from '$lib/components/ai/AiSessionList.svelte';
 	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -30,6 +31,9 @@
 	const ARTIFACTS_W_MIN = 320;
 	let chatWidth = $state(352);
 	let resizing = $state(false);
+	let historyOpen = $state(false);
+	let recallIndex = -1;
+	let draftBeforeRecall = '';
 
 	const mode = $derived(aiSettings.state.mode);
 	const providerLabel = $derived(
@@ -63,6 +67,7 @@
 	]);
 
 	onMount(() => {
+		aiAssistant.init();
 		aiAssistant.toggleDrawer(false);
 		const saved = Number(localStorage.getItem(CHAT_W_KEY));
 		if (Number.isFinite(saved) && saved >= CHAT_W_MIN) chatWidth = saved;
@@ -93,10 +98,38 @@
 		return 'bg-(--ui-text-dimmed)';
 	}
 
+	function navHistory(event: KeyboardEvent): boolean {
+		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+		const history = aiAssistant.promptHistory;
+		if (!history.length) return false;
+		const textarea = event.currentTarget as HTMLTextAreaElement | null;
+		const inRecall = recallIndex >= 0 && prompt === history[recallIndex];
+		const atStart =
+			inRecall || !prompt || (textarea?.selectionStart === 0 && textarea?.selectionEnd === 0);
+		if (event.key === 'ArrowUp') {
+			if (recallIndex === -1 && !atStart) return false;
+			if (recallIndex === -1) draftBeforeRecall = prompt;
+			if (recallIndex >= history.length - 1) return false;
+			recallIndex += 1;
+			prompt = history[recallIndex];
+		} else {
+			if (recallIndex === -1) return false;
+			recallIndex -= 1;
+			prompt = recallIndex === -1 ? draftBeforeRecall : history[recallIndex];
+		}
+		void tick().then(() => {
+			if (composerEl) composerEl.setSelectionRange(prompt.length, prompt.length);
+		});
+		return true;
+	}
+
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
+			recallIndex = -1;
 			void send();
+		} else if (navHistory(event)) {
+			event.preventDefault();
 		}
 	}
 
@@ -105,6 +138,8 @@
 		if (!value && attachments.length === 0) return;
 		const files = attachments;
 		attachments = [];
+		recallIndex = -1;
+		draftBeforeRecall = '';
 		if (!text) prompt = '';
 		// On phones the two panes are tabs; keep the streaming chat in view.
 		if (typeof window !== 'undefined' && window.innerWidth < 1024) mobileView = 'chat';
@@ -160,6 +195,8 @@
 	function newChat() {
 		aiAssistant.clearChat();
 		prompt = '';
+		recallIndex = -1;
+		historyOpen = false;
 		setMobileView('chat');
 		void tick().then(() => composerEl?.focus());
 	}
@@ -268,6 +305,15 @@
 					{t('ai.connect')}
 				</Button>
 			{/if}
+			<Button
+				color="neutral"
+				variant="subtle"
+				size="sm"
+				icon="lucide:history"
+				onclick={() => (historyOpen = !historyOpen)}
+			>
+				{t('ai.sessions.title')}
+			</Button>
 			<Button color="neutral" variant="subtle" size="sm" icon="lucide:plus" onclick={newChat}>
 				{t('ai.full.newChat')}
 			</Button>
@@ -374,6 +420,30 @@
 								</button>
 							{/each}
 						</div>
+						{#if aiAssistant.promptHistory.length}
+							<div class="mt-4 w-full max-w-md">
+								<p
+									class="mb-1.5 text-left text-[10px] font-semibold tracking-wide text-(--ui-text-dimmed) uppercase"
+								>
+									{t('ai.recent')}
+								</p>
+								<div class="flex flex-col gap-1.5">
+									{#each aiAssistant.promptHistory.slice(0, 3) as item, i (i)}
+										<button
+											type="button"
+											class="truncate rounded-lg border border-(--ui-border) bg-(--ui-bg-muted) px-2.5 py-1.5 text-left text-[11.5px] text-(--ui-text-muted) transition-colors hover:border-primary-500/40 hover:text-(--ui-text)"
+											onclick={() => {
+												prompt = item;
+												recallIndex = -1;
+												void tick().then(() => composerEl?.focus());
+											}}
+										>
+											{item}
+										</button>
+									{/each}
+								</div>
+							</div>
+						{/if}
 					</div>
 				{:else}
 					<div class="space-y-3.5">
@@ -386,11 +456,20 @@
 										{#if message.attachments?.length}
 											<div class="mb-1.5 flex flex-wrap gap-1.5">
 												{#each message.attachments as image (image.id)}
-													<img
-														src={image.dataUrl}
-														alt={image.name}
-														class="size-14 rounded-lg border border-white/30 object-cover"
-													/>
+													{#if image.dataUrl}
+														<img
+															src={image.dataUrl}
+															alt={image.name}
+															class="size-14 rounded-lg border border-white/30 object-cover"
+														/>
+													{:else}
+														<span
+															class="inline-flex items-center gap-1 rounded-lg bg-black/20 px-2 py-1 text-[10px]"
+														>
+															<Icon name="lucide:image" class="size-3" />
+															{image.name}
+														</span>
+													{/if}
 												{/each}
 											</div>
 										{/if}
@@ -549,6 +628,27 @@
 				/>
 			</div>
 		</aside>
+
+		{#if historyOpen}
+			<button
+				type="button"
+				class="absolute inset-0 z-20 bg-black/20"
+				aria-label={t('common.close')}
+				onclick={() => (historyOpen = false)}
+			></button>
+			<div
+				class="absolute inset-y-0 left-0 z-30 w-72 max-w-[85%] border-r border-(--ui-border) bg-(--ui-bg-elevated) shadow-2xl"
+			>
+				<AiSessionList
+					class="h-full"
+					onSelect={() => {
+						historyOpen = false;
+						setMobileView('chat');
+					}}
+					onClose={() => (historyOpen = false)}
+				/>
+			</div>
+		{/if}
 
 		<!-- Drag to resize the chat / artifacts split -->
 		<button

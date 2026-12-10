@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { untrack, tick } from 'svelte';
+	import { untrack, tick, onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import AiMessage from './AiMessage.svelte';
 	import AiArtifactsPanel from './AiArtifactsPanel.svelte';
+	import AiSessionList from './AiSessionList.svelte';
 	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
@@ -38,10 +39,15 @@
 	let composerEl = $state<HTMLTextAreaElement | null>(null);
 	let expanded = $state(false);
 	let showArtifacts = $state(false);
+	let showHistory = $state(false);
+	let recallIndex = -1;
+	let draftBeforeRecall = '';
 	let recording = $state(false);
 	let speech: SpeechRecognitionLike | null = null;
 
 	const viewArtifacts = $derived(extractAiArtifacts(aiAssistant.messages));
+
+	onMount(() => aiAssistant.init());
 
 	const mode = $derived(aiSettings.state.mode);
 	const isBdgo = $derived(mode === 'bdgo');
@@ -129,10 +135,38 @@
 		return 'bg-(--ui-text-dimmed)';
 	}
 
+	function navHistory(event: KeyboardEvent): boolean {
+		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+		const history = aiAssistant.promptHistory;
+		if (!history.length) return false;
+		const textarea = event.currentTarget as HTMLTextAreaElement | null;
+		const inRecall = recallIndex >= 0 && prompt === history[recallIndex];
+		const atStart =
+			inRecall || !prompt || (textarea?.selectionStart === 0 && textarea?.selectionEnd === 0);
+		if (event.key === 'ArrowUp') {
+			if (recallIndex === -1 && !atStart) return false;
+			if (recallIndex === -1) draftBeforeRecall = prompt;
+			if (recallIndex >= history.length - 1) return false;
+			recallIndex += 1;
+			prompt = history[recallIndex];
+		} else {
+			if (recallIndex === -1) return false;
+			recallIndex -= 1;
+			prompt = recallIndex === -1 ? draftBeforeRecall : history[recallIndex];
+		}
+		void tick().then(() => {
+			if (composerEl) composerEl.setSelectionRange(prompt.length, prompt.length);
+		});
+		return true;
+	}
+
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
+			recallIndex = -1;
 			void send();
+		} else if (navHistory(event)) {
+			event.preventDefault();
 		}
 	}
 
@@ -145,7 +179,10 @@
 		const text = prompt;
 		if (!text.trim() && attachments.length === 0) return;
 		prompt = '';
+		recallIndex = -1;
+		draftBeforeRecall = '';
 		showArtifacts = false;
+		showHistory = false;
 		const files = attachments;
 		attachments = [];
 		await aiAssistant.sendMessage(text, files);
@@ -280,13 +317,31 @@
 			</div>
 			<button
 				type="button"
+				class="grid size-7 place-items-center rounded-lg transition-colors {showHistory
+					? 'bg-(--ui-bg-accented) text-(--ui-text)'
+					: 'text-(--ui-text-dimmed) hover:bg-(--ui-bg-accented) hover:text-(--ui-text)'}"
+				aria-label={t('ai.sessions.title')}
+				title={t('ai.sessions.title')}
+				aria-pressed={showHistory}
+				onclick={() => {
+					showHistory = !showHistory;
+					if (showHistory) showArtifacts = false;
+				}}
+			>
+				<Icon name="lucide:history" class="size-4" />
+			</button>
+			<button
+				type="button"
 				class="relative grid size-7 place-items-center rounded-lg transition-colors {showArtifacts
 					? 'bg-(--ui-bg-accented) text-(--ui-text)'
 					: 'text-(--ui-text-dimmed) hover:bg-(--ui-bg-accented) hover:text-(--ui-text)'}"
 				aria-label={t('ai.artifacts')}
 				title={t('ai.artifacts')}
 				aria-pressed={showArtifacts}
-				onclick={() => (showArtifacts = !showArtifacts)}
+				onclick={() => {
+					showArtifacts = !showArtifacts;
+					if (showArtifacts) showHistory = false;
+				}}
 			>
 				<Icon name="lucide:layers" class="size-4" />
 				{#if viewArtifacts.length}
@@ -416,11 +471,15 @@
 
 		<div
 			bind:this={messagesEl}
-			class="min-h-0 flex-1 px-4 py-3 {showArtifacts
+			class="min-h-0 flex-1 {showHistory
 				? 'flex flex-col overflow-hidden'
-				: 'overflow-y-auto'}"
+				: showArtifacts
+					? 'flex flex-col overflow-hidden px-4 py-3'
+					: 'overflow-y-auto px-4 py-3'}"
 		>
-			{#if showArtifacts}
+			{#if showHistory}
+				<AiSessionList class="h-full" onSelect={() => (showHistory = false)} />
+			{:else if showArtifacts}
 				<AiArtifactsPanel
 					artifacts={viewArtifacts}
 					class="h-full"
@@ -460,6 +519,28 @@
 						{/each}
 					</div>
 				</div>
+				{#if aiAssistant.promptHistory.length}
+					<div class="mt-3">
+						<p class="text-[10.5px] font-semibold tracking-wide text-(--ui-text-dimmed) uppercase">
+							{t('ai.recent')}
+						</p>
+						<div class="mt-2 flex flex-col gap-1.5">
+							{#each aiAssistant.promptHistory.slice(0, 3) as item, i (i)}
+								<button
+									type="button"
+									class="truncate rounded-lg border border-(--ui-border) bg-(--ui-bg-muted) px-2.5 py-1.5 text-left text-[11.5px] text-(--ui-text-muted) transition-colors hover:border-primary-500/40 hover:text-(--ui-text)"
+									onclick={() => {
+										prompt = item;
+										recallIndex = -1;
+										void tick().then(() => composerEl?.focus());
+									}}
+								>
+									{item}
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			{:else}
 				<div class="space-y-4">
 					{#each aiAssistant.messages as message (message.id)}
@@ -471,11 +552,20 @@
 									{#if message.attachments?.length}
 										<div class="mb-1.5 flex flex-wrap gap-1.5">
 											{#each message.attachments as image (image.id)}
-												<img
-													src={image.dataUrl}
-													alt={image.name}
-													class="size-16 rounded-lg border border-white/30 object-cover"
-												/>
+												{#if image.dataUrl}
+													<img
+														src={image.dataUrl}
+														alt={image.name}
+														class="size-16 rounded-lg border border-white/30 object-cover"
+													/>
+												{:else}
+													<span
+														class="inline-flex items-center gap-1 rounded-lg bg-black/20 px-2 py-1 text-[10px]"
+													>
+														<Icon name="lucide:image" class="size-3" />
+														{image.name}
+													</span>
+												{/if}
 											{/each}
 										</div>
 									{/if}

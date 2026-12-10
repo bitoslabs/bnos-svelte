@@ -49,7 +49,6 @@
 	import { dataService } from '$lib/data-service/state.svelte';
 	import { permissionForPath } from '$lib/nav';
 	import { permissions } from '$lib/permissions.svelte';
-	import favicon from '$lib/assets/favicon.svg';
 
 	let { children } = $props();
 	let drawerOpen = $state(false);
@@ -270,7 +269,6 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
 	{#if pwaInfo}
 		<link
 			rel="manifest"

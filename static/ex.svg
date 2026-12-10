@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="BNOS">
+  <title>BNOS</title>
+  <defs>
+    <linearGradient id="bnos-hex" x1="18" y1="8" x2="84" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffc107" />
+      <stop offset="0.55" stop-color="#f59f10" />
+      <stop offset="1" stop-color="#f28919" />
+    </linearGradient>
+  </defs>
+  <polygon points="27 10.16 73 10.16 96 50 73 89.84 27 89.84 4 50" fill="url(#bnos-hex)" />
+  <path
+    d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"
+    fill="#ffffff"
+    transform="translate(50 51) scale(2.4) translate(-12.5 -12)"
+  />
+</svg>
