@@ -32,3 +32,6 @@ test-results
 .zcode/
 .delta/
 .docs
+
+log/
+logs/

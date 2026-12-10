@@ -34,6 +34,7 @@
 	let chatWidth = $state(352);
 	let resizing = $state(false);
 	let historyOpen = $state(false);
+	let copiedId = $state<string | null>(null);
 	let recallIndex = -1;
 	let draftBeforeRecall = '';
 
@@ -201,6 +202,19 @@
 		historyOpen = false;
 		setMobileView('chat');
 		void tick().then(() => composerEl?.focus());
+	}
+
+	async function copyMessage(id: string, content: string) {
+		if (!content) return;
+		try {
+			await navigator.clipboard.writeText(content);
+			copiedId = id;
+			setTimeout(() => {
+				if (copiedId === id) copiedId = null;
+			}, 1600);
+		} catch {
+			/* clipboard unavailable */
+		}
 	}
 
 	function jumpToMessage(id: string) {
@@ -476,12 +490,27 @@
 											</div>
 										{/if}
 										<p class="whitespace-pre-line">{message.content}</p>
-										<time
-											class="mt-1 block text-right text-[10px] text-white/70"
-											datetime={message.createdAt}
-											title={formatDateTime(message.createdAt)}
-											>{formatChatTime(message.createdAt)}</time
-										>
+										<div class="mt-1 flex items-center justify-end gap-2">
+											<button
+												type="button"
+												class="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+												aria-label={copiedId === message.id ? t('common.copied') : t('common.copy')}
+												title={copiedId === message.id ? t('common.copied') : t('common.copy')}
+												onclick={() => void copyMessage(message.id, message.content)}
+											>
+												<Icon
+													name={copiedId === message.id ? 'lucide:check' : 'lucide:copy'}
+													class="size-3"
+												/>
+												{copiedId === message.id ? t('common.copied') : t('common.copy')}
+											</button>
+											<time
+												class="text-[10px] text-white/70"
+												datetime={message.createdAt}
+												title={formatDateTime(message.createdAt)}
+												>{formatChatTime(message.createdAt)}</time
+											>
+										</div>
 									</div>
 								</div>
 							{:else}
@@ -516,12 +545,29 @@
 											></span>
 										{/if}
 										{#if message.content && !message.streaming}
-											<time
-												class="mt-1 block text-[10px] text-(--ui-text-dimmed)"
-												datetime={message.createdAt}
-												title={formatDateTime(message.createdAt)}
-												>{formatChatTime(message.createdAt)}</time
-											>
+											<div class="mt-1 flex items-center gap-2">
+												<time
+													class="text-[10px] text-(--ui-text-dimmed)"
+													datetime={message.createdAt}
+													title={formatDateTime(message.createdAt)}
+													>{formatChatTime(message.createdAt)}</time
+												>
+												<button
+													type="button"
+													class="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text)"
+													aria-label={copiedId === message.id
+														? t('common.copied')
+														: t('common.copy')}
+													title={copiedId === message.id ? t('common.copied') : t('common.copy')}
+													onclick={() => void copyMessage(message.id, message.content)}
+												>
+													<Icon
+														name={copiedId === message.id ? 'lucide:check' : 'lucide:copy'}
+														class="size-3"
+													/>
+													{copiedId === message.id ? t('common.copied') : t('common.copy')}
+												</button>
+											</div>
 										{/if}
 									</div>
 								</div>
