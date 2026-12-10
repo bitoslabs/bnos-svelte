@@ -3,10 +3,11 @@
 	import { resolve } from '$app/paths';
 	import BnosMark from '$lib/components/BnosMark.svelte';
 	import AiMessage from '$lib/components/ai/AiMessage.svelte';
+	import AiArtifactsPanel from '$lib/components/ai/AiArtifactsPanel.svelte';
+	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import Select from '$lib/components/ui/Select.svelte';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
 	import { aiSecrets, CUSTOM_PROVIDER_PRESETS } from '$lib/ai/secrets.svelte';
@@ -17,13 +18,18 @@
 
 	let prompt = $state('');
 	let chatEl = $state<HTMLDivElement | null>(null);
-	let resultEl = $state<HTMLDivElement | null>(null);
 	let composerEl = $state<HTMLTextAreaElement | null>(null);
-	let selectedArtifactId = $state<string | null>(null);
-	let mobileView = $state<'result' | 'chat'>('result');
+	let gridEl = $state<HTMLDivElement | null>(null);
+	let mobileView = $state<'artifacts' | 'chat'>('chat');
 	let attachments = $state<AiAttachment[]>([]);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let cameraInput = $state<HTMLInputElement | null>(null);
+
+	const CHAT_W_KEY = 'bnos.ai.chatWidth';
+	const CHAT_W_MIN = 280;
+	const ARTIFACTS_W_MIN = 320;
+	let chatWidth = $state(352);
+	let resizing = $state(false);
 
 	const mode = $derived(aiSettings.state.mode);
 	const providerLabel = $derived(
@@ -44,30 +50,7 @@
 		return t('ai.status.local');
 	});
 
-	const artifacts = $derived(
-		aiAssistant.messages.filter((m) => m.role === 'assistant' && m.content.trim().length > 0)
-	);
-	const latestArtifact = $derived(artifacts.length ? artifacts[artifacts.length - 1] : null);
-	const activeArtifact = $derived(
-		selectedArtifactId
-			? (artifacts.find((artifact) => artifact.id === selectedArtifactId) ?? latestArtifact)
-			: latestArtifact
-	);
-	const artifactOptions = $derived(
-		artifacts.map((artifact, index) => ({
-			value: artifact.id,
-			label: t('ai.full.resultN', { n: index + 1 })
-		}))
-	);
-	const activeQuestion = $derived.by(() => {
-		if (!activeArtifact) return '';
-		const index = aiAssistant.messages.findIndex((m) => m.id === activeArtifact.id);
-		for (let i = index - 1; i >= 0; i -= 1) {
-			const message = aiAssistant.messages[i];
-			if (message.role === 'user') return message.content;
-		}
-		return '';
-	});
+	const viewArtifacts = $derived(extractAiArtifacts(aiAssistant.messages));
 	const quickPrompts = $derived([
 		{ icon: 'lucide:bar-chart-3', label: t('ai.quick.sales'), prompt: t('ai.suggest.summary') },
 		{
@@ -81,6 +64,8 @@
 
 	onMount(() => {
 		aiAssistant.toggleDrawer(false);
+		const saved = Number(localStorage.getItem(CHAT_W_KEY));
+		if (Number.isFinite(saved) && saved >= CHAT_W_MIN) chatWidth = saved;
 		aiSecrets.load(aiSettings.state.custom.storagePolicy);
 		if (aiSettings.state.mode === 'bdgo' && aiSettings.enabled && session.isAuthenticated) {
 			void bdgoAi.autoConnect();
@@ -94,14 +79,6 @@
 		void aiAssistant.messages.reduce((total, message) => total + message.content.length, 0);
 		void tick().then(() => {
 			if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
-		});
-	});
-
-	$effect(() => {
-		const streaming = activeArtifact?.streaming === true;
-		void activeArtifact?.content;
-		void tick().then(() => {
-			if (streaming && resultEl) resultEl.scrollTop = resultEl.scrollHeight;
 		});
 	});
 
@@ -129,10 +106,8 @@
 		const files = attachments;
 		attachments = [];
 		if (!text) prompt = '';
-		// Follow the fresh answer instead of keeping an older artifact pinned.
-		selectedArtifactId = null;
-		// On phones the two panes are tabs; surface the streaming result.
-		if (typeof window !== 'undefined' && window.innerWidth < 1024) mobileView = 'result';
+		// On phones the two panes are tabs; keep the streaming chat in view.
+		if (typeof window !== 'undefined' && window.innerWidth < 1024) mobileView = 'chat';
 		await aiAssistant.sendMessage(value, files);
 	}
 
@@ -177,42 +152,80 @@
 		attachments = attachments.filter((attachment) => attachment.id !== id);
 	}
 
-	function setMobileView(view: 'result' | 'chat') {
+	function setMobileView(view: 'artifacts' | 'chat') {
 		mobileView = view;
 		if (view === 'chat') void tick().then(() => composerEl?.focus());
 	}
 
 	function newChat() {
 		aiAssistant.clearChat();
-		selectedArtifactId = null;
 		prompt = '';
-		setMobileView('result');
+		setMobileView('chat');
 		void tick().then(() => composerEl?.focus());
 	}
 
-	function selectArtifact(id: string) {
-		selectedArtifactId = id === latestArtifact?.id ? null : id;
+	function jumpToMessage(id: string) {
+		setMobileView('chat');
+		void tick().then(() =>
+			document
+				.getElementById(`ai-msg-${id}`)
+				?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+		);
 	}
 
-	async function copyArtifact() {
-		if (!activeArtifact) return;
+	function clampChatWidth(next: number, containerWidth: number): number {
+		const max = Math.max(CHAT_W_MIN, containerWidth - ARTIFACTS_W_MIN);
+		return Math.round(Math.min(Math.max(next, CHAT_W_MIN), max));
+	}
+
+	function saveChatWidth() {
 		try {
-			await navigator.clipboard.writeText(activeArtifact.content);
-			toast.success(t('ai.full.copied'));
+			localStorage.setItem(CHAT_W_KEY, String(chatWidth));
 		} catch {
-			/* clipboard unavailable */
+			/* storage unavailable */
 		}
 	}
 
-	function downloadArtifact() {
-		if (!activeArtifact) return;
-		const blob = new Blob([activeArtifact.content], { type: 'text/markdown;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const anchor = document.createElement('a');
-		anchor.href = url;
-		anchor.download = 'bnos-ai-result.md';
-		anchor.click();
-		URL.revokeObjectURL(url);
+	function startResize(event: PointerEvent) {
+		if (event.pointerType === 'mouse' && event.button !== 0) return;
+		const rect = gridEl?.getBoundingClientRect();
+		if (!rect) return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLElement;
+		resizing = true;
+		target.setPointerCapture(event.pointerId);
+
+		const onMove = (moveEvent: PointerEvent) => {
+			chatWidth = clampChatWidth(rect.right - moveEvent.clientX, rect.width);
+		};
+		const onUp = () => {
+			resizing = false;
+			target.releasePointerCapture(event.pointerId);
+			target.removeEventListener('pointermove', onMove);
+			target.removeEventListener('pointerup', onUp);
+			target.removeEventListener('pointercancel', onUp);
+			saveChatWidth();
+		};
+
+		target.addEventListener('pointermove', onMove);
+		target.addEventListener('pointerup', onUp);
+		target.addEventListener('pointercancel', onUp);
+	}
+
+	function resizeKeydown(event: KeyboardEvent) {
+		const step = event.shiftKey ? 48 : 16;
+		const rect = gridEl?.getBoundingClientRect();
+		const width = rect?.width ?? chatWidth + ARTIFACTS_W_MIN;
+		if (event.key === 'ArrowLeft') {
+			event.preventDefault();
+			chatWidth = clampChatWidth(chatWidth + step, width);
+		} else if (event.key === 'ArrowRight') {
+			event.preventDefault();
+			chatWidth = clampChatWidth(chatWidth - step, width);
+		} else {
+			return;
+		}
+		saveChatWidth();
 	}
 
 	async function connectBdgo() {
@@ -274,15 +287,18 @@
 		<button
 			type="button"
 			class="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors {mobileView ===
-			'result'
+			'artifacts'
 				? 'bg-(--ui-bg-elevated) text-(--ui-text) shadow-sm'
 				: 'text-(--ui-text-muted)'}"
-			onclick={() => setMobileView('result')}
+			onclick={() => setMobileView('artifacts')}
 		>
-			<Icon name="lucide:panel-left" class="size-3.5" />
-			{t('ai.full.result')}
-			{#if latestArtifact?.streaming}
-				<span class="size-1.5 animate-pulse rounded-full bg-primary-500"></span>
+			<Icon name="lucide:layers" class="size-3.5" />
+			{t('ai.artifacts')}
+			{#if viewArtifacts.length}
+				<span
+					class="rounded-full bg-primary-500/15 px-1.5 text-[9px] font-bold text-primary-600 dark:text-primary-400"
+					>{viewArtifacts.length}</span
+				>
 			{/if}
 		</button>
 		<button
@@ -299,182 +315,27 @@
 	</div>
 
 	<div
-		class="surface-card grid min-h-0 overflow-hidden lg:h-[calc(100dvh-11rem)] lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_minmax(0,1fr)]"
+		bind:this={gridEl}
+		class="surface-card relative grid min-h-0 overflow-hidden lg:h-[calc(100dvh-11rem)] lg:grid-cols-[minmax(0,1fr)_var(--chat-w,22rem)] {resizing
+			? 'select-none'
+			: ''}"
+		style="--chat-w: {chatWidth}px"
 	>
-		<!-- Shared desktop toolbar: one clean border-bottom across both panes -->
-		<div
-			class="hidden border-b border-(--ui-border-muted) lg:col-span-2 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem]"
-		>
-			<div class="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2.5">
-				<div class="flex min-w-0 flex-1 items-center gap-2">
-					<span class="text-[12.5px] font-semibold text-(--ui-text)">
-						{t('ai.full.result')}
-					</span>
-					{#if activeQuestion}
-						<span class="max-w-[46ch] truncate text-[11px] text-(--ui-text-dimmed)">
-							· {activeQuestion}
-						</span>
-					{/if}
-				</div>
-				{#if latestArtifact?.streaming}
-					<Badge color="info">{t('ai.full.streaming')}</Badge>
-				{/if}
-				{#if selectedArtifactId && selectedArtifactId !== latestArtifact?.id}
-					<button
-						type="button"
-						class="rounded-full border border-primary-500/30 bg-primary-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary-600 dark:text-primary-400"
-						onclick={() => (selectedArtifactId = null)}
-					>
-						{t('ai.full.latest')}
-					</button>
-				{/if}
-				<div class="ml-auto flex shrink-0 items-center gap-1.5">
-					{#if artifacts.length > 1}
-						<Select
-							class="w-36"
-							size="sm"
-							value={selectedArtifactId ?? latestArtifact?.id ?? ''}
-							options={artifactOptions}
-							onchange={(e) => selectArtifact(e.currentTarget.value)}
-						/>
-					{/if}
-					<button
-						type="button"
-						class="grid size-8 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text) disabled:opacity-40"
-						aria-label={t('ai.full.copy')}
-						title={t('ai.full.copy')}
-						disabled={!activeArtifact}
-						onclick={copyArtifact}
-					>
-						<Icon name="lucide:copy" class="size-4" />
-					</button>
-					<button
-						type="button"
-						class="grid size-8 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text) disabled:opacity-40"
-						aria-label={t('ai.full.download')}
-						title={t('ai.full.download')}
-						disabled={!activeArtifact}
-						onclick={downloadArtifact}
-					>
-						<Icon name="lucide:download" class="size-4" />
-					</button>
-				</div>
-			</div>
-			<div
-				class="flex items-center justify-between gap-2 border-l border-(--ui-border-muted) px-4 py-2.5"
-			>
-				<span class="text-[12.5px] font-semibold text-(--ui-text)">{t('ai.full.chat')}</span>
-				<div class="flex items-center gap-1.5">
-					<span class="size-2 shrink-0 rounded-full {statusDot()}"></span>
-					<span class="truncate text-[11px] text-(--ui-text-dimmed)">{statusText}</span>
-				</div>
-			</div>
-		</div>
-
-		<!-- Main result / artifact -->
+		<!-- Artifacts (charts & tables extracted from answers) -->
 		<section
-			class="min-h-[22rem] min-w-0 flex-col lg:flex lg:min-h-0 {mobileView === 'result'
+			class="min-h-[22rem] min-w-0 flex-col lg:flex lg:min-h-0 {mobileView === 'artifacts'
 				? 'flex'
 				: 'hidden'}"
 		>
-			<div
-				class="flex flex-wrap items-center gap-2 border-b border-(--ui-border-muted) px-4 py-2.5 lg:hidden"
-			>
-				<div class="min-w-0">
-					<div class="flex items-center gap-2">
-						<span class="text-[12.5px] font-semibold text-(--ui-text)">
-							{t('ai.full.result')}
-						</span>
-						{#if activeQuestion}
-							<span
-								class="hidden max-w-[36ch] truncate text-[11px] text-(--ui-text-dimmed) sm:inline"
-							>
-								· {activeQuestion}
-							</span>
-						{/if}
-					</div>
-				</div>
-				{#if latestArtifact?.streaming}
-					<Badge color="info">{t('ai.full.streaming')}</Badge>
-				{/if}
-				{#if selectedArtifactId && selectedArtifactId !== latestArtifact?.id}
-					<button
-						type="button"
-						class="rounded-full border border-primary-500/30 bg-primary-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary-600 dark:text-primary-400"
-						onclick={() => (selectedArtifactId = null)}
-					>
-						{t('ai.full.latest')}
-					</button>
-				{/if}
-				<div class="ml-auto flex items-center gap-1.5">
-					{#if artifacts.length > 1}
-						<Select
-							class="w-36"
-							size="sm"
-							value={selectedArtifactId ?? latestArtifact?.id ?? ''}
-							options={artifactOptions}
-							onchange={(e) => selectArtifact(e.currentTarget.value)}
-						/>
-					{/if}
-					<button
-						type="button"
-						class="grid size-8 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text) disabled:opacity-40"
-						aria-label={t('ai.full.copy')}
-						title={t('ai.full.copy')}
-						disabled={!activeArtifact}
-						onclick={copyArtifact}
-					>
-						<Icon name="lucide:copy" class="size-4" />
-					</button>
-					<button
-						type="button"
-						class="grid size-8 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text) disabled:opacity-40"
-						aria-label={t('ai.full.download')}
-						title={t('ai.full.download')}
-						disabled={!activeArtifact}
-						onclick={downloadArtifact}
-					>
-						<Icon name="lucide:download" class="size-4" />
-					</button>
-				</div>
-			</div>
-
-			<div bind:this={resultEl} class="min-h-0 flex-1 overflow-y-auto p-5">
-				{#if activeArtifact}
-					<div class="mx-auto max-w-3xl">
-						<AiMessage content={activeArtifact.content} size="lg" />
-						{#if latestArtifact?.streaming && activeArtifact.id === latestArtifact.id}
-							<span class="mt-1 inline-block h-4 w-0.5 animate-pulse bg-primary-500 align-middle"
-							></span>
-						{/if}
-					</div>
-				{:else}
-					<div class="flex h-full flex-col items-center justify-center text-center">
-						<div class="mb-3 grid size-14 place-items-center rounded-2xl bg-primary-500/10">
-							<BnosMark class="size-8" />
-						</div>
-						<h3 class="font-display text-[15px] font-semibold">{t('ai.full.emptyTitle')}</h3>
-						<p class="mt-1 max-w-sm text-[12px] text-(--ui-text-muted)">
-							{t('ai.full.emptyDesc')}
-						</p>
-						<div class="mt-4 grid w-full max-w-md grid-cols-2 gap-2">
-							{#each quickPrompts as item (item.label)}
-								<button
-									type="button"
-									class="flex min-h-9 items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) px-2.5 py-2 text-left text-[11.5px] leading-snug font-medium text-(--ui-text-muted) transition-colors hover:border-primary-500/40 hover:text-(--ui-text)"
-									onclick={() => void send(item.prompt)}
-								>
-									<Icon name={item.icon} class="size-3.5 shrink-0 text-primary-500" />
-									<span class="min-w-0">{item.label}</span>
-								</button>
-							{/each}
-						</div>
-					</div>
-				{/if}
-			</div>
+			<AiArtifactsPanel
+				artifacts={viewArtifacts}
+				class="min-h-0 flex-1"
+				flush
+				onJump={jumpToMessage}
+			/>
 		</section>
 
-		<!-- Streaming chat side panel -->
+		<!-- Chat -->
 		<aside
 			class="min-h-[26rem] min-w-0 flex-col border-t border-(--ui-border-muted) lg:flex lg:min-h-0 lg:border-t-0 lg:border-l {mobileView ===
 			'chat'
@@ -482,7 +343,7 @@
 				: 'hidden'}"
 		>
 			<div
-				class="flex items-center justify-between gap-2 border-b border-(--ui-border-muted) px-4 py-2.5 lg:hidden"
+				class="flex items-center justify-between gap-2 border-b border-(--ui-border-muted) px-4 py-2.5"
 			>
 				<span class="text-[12.5px] font-semibold text-(--ui-text)">{t('ai.full.chat')}</span>
 				<div class="flex items-center gap-1.5">
@@ -501,12 +362,24 @@
 							{t('ai.full.chatEmptyTitle')}
 						</p>
 						<p class="mt-1 text-[11px] text-(--ui-text-dimmed)">{t('ai.full.chatEmpty')}</p>
+						<div class="mt-4 grid w-full max-w-md grid-cols-2 gap-2">
+							{#each quickPrompts as item (item.label)}
+								<button
+									type="button"
+									class="flex min-h-9 items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) px-2.5 py-2 text-left text-[11.5px] leading-snug font-medium text-(--ui-text-muted) transition-colors hover:border-primary-500/40 hover:text-(--ui-text)"
+									onclick={() => void send(item.prompt)}
+								>
+									<Icon name={item.icon} class="size-3.5 shrink-0 text-primary-500" />
+									<span class="min-w-0">{item.label}</span>
+								</button>
+							{/each}
+						</div>
 					</div>
 				{:else}
 					<div class="space-y-3.5">
 						{#each aiAssistant.messages as message (message.id)}
 							{#if message.role === 'user'}
-								<div class="flex justify-end">
+								<div id={`ai-msg-${message.id}`} class="flex scroll-mt-24 justify-end">
 									<div
 										class="max-w-[88%] rounded-2xl rounded-br-md bg-primary-500 px-3 py-2 text-[12.5px] text-white"
 									>
@@ -525,7 +398,7 @@
 									</div>
 								</div>
 							{:else}
-								<div class="flex gap-2">
+								<div id={`ai-msg-${message.id}`} class="flex scroll-mt-24 gap-2">
 									<div
 										class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10"
 									>
@@ -634,18 +507,27 @@
 						<span class="ml-1 min-w-0 flex-1 truncate text-[10px] text-(--ui-text-dimmed)">
 							{t('ai.disclaimer')}
 						</span>
-						<button
-							type="button"
-							class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-							aria-label={t('ai.send')}
-							disabled={aiAssistant.busy || (!prompt.trim() && attachments.length === 0)}
-							onclick={() => void send()}
-						>
-							<Icon
-								name={aiAssistant.busy ? 'lucide:loader-circle' : 'lucide:arrow-up'}
-								class="size-3.5 {aiAssistant.busy ? 'animate-spin' : ''}"
-							/>
-						</button>
+						{#if aiAssistant.busy}
+							<button
+								type="button"
+								class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90"
+								aria-label={t('ai.stop')}
+								title={t('ai.stop')}
+								onclick={() => aiAssistant.cancel()}
+							>
+								<Icon name="lucide:square" class="size-3.5 fill-current" />
+							</button>
+						{:else}
+							<button
+								type="button"
+								class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+								aria-label={t('ai.send')}
+								disabled={!prompt.trim() && attachments.length === 0}
+								onclick={() => void send()}
+							>
+								<Icon name="lucide:arrow-up" class="size-3.5" />
+							</button>
+						{/if}
 					</div>
 				</div>
 				<input
@@ -667,5 +549,22 @@
 				/>
 			</div>
 		</aside>
+
+		<!-- Drag to resize the chat / artifacts split -->
+		<button
+			type="button"
+			aria-label={t('ai.resizePanels')}
+			title={t('ai.resizePanels')}
+			class="absolute inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none appearance-none items-center justify-center border-0 bg-transparent p-0 focus-visible:outline-none lg:flex"
+			style="right: {chatWidth}px; transform: translateX(50%);"
+			onpointerdown={startResize}
+			onkeydown={resizeKeydown}
+		>
+			<span
+				class="h-10 w-1 rounded-full transition-colors {resizing
+					? 'bg-primary-500'
+					: 'bg-(--ui-border) hover:bg-primary-500/60'}"
+			></span>
+		</button>
 	</div>
 </div>

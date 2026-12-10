@@ -4,6 +4,8 @@
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import AiMessage from './AiMessage.svelte';
+	import AiArtifactsPanel from './AiArtifactsPanel.svelte';
+	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
 	import { aiSecrets, CUSTOM_PROVIDER_PRESETS } from '$lib/ai/secrets.svelte';
@@ -35,8 +37,11 @@
 	let messagesEl = $state<HTMLDivElement | null>(null);
 	let composerEl = $state<HTMLTextAreaElement | null>(null);
 	let expanded = $state(false);
+	let showArtifacts = $state(false);
 	let recording = $state(false);
 	let speech: SpeechRecognitionLike | null = null;
+
+	const viewArtifacts = $derived(extractAiArtifacts(aiAssistant.messages));
 
 	const mode = $derived(aiSettings.state.mode);
 	const isBdgo = $derived(mode === 'bdgo');
@@ -140,6 +145,7 @@
 		const text = prompt;
 		if (!text.trim() && attachments.length === 0) return;
 		prompt = '';
+		showArtifacts = false;
 		const files = attachments;
 		attachments = [];
 		await aiAssistant.sendMessage(text, files);
@@ -268,6 +274,25 @@
 			</div>
 			<button
 				type="button"
+				class="relative grid size-7 place-items-center rounded-lg transition-colors {showArtifacts
+					? 'bg-(--ui-bg-accented) text-(--ui-text)'
+					: 'text-(--ui-text-dimmed) hover:bg-(--ui-bg-accented) hover:text-(--ui-text)'}"
+				aria-label={t('ai.artifacts')}
+				title={t('ai.artifacts')}
+				aria-pressed={showArtifacts}
+				onclick={() => (showArtifacts = !showArtifacts)}
+			>
+				<Icon name="lucide:layers" class="size-4" />
+				{#if viewArtifacts.length}
+					<span
+						class="absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary-500 px-1 text-[8px] font-bold text-white"
+					>
+						{viewArtifacts.length}
+					</span>
+				{/if}
+			</button>
+			<button
+				type="button"
 				class="grid size-7 place-items-center rounded-lg text-(--ui-text-dimmed) transition-colors hover:bg-(--ui-bg-accented) hover:text-(--ui-text)"
 				aria-label={expanded ? t('ai.collapse') : t('ai.expand')}
 				title={expanded ? t('ai.collapse') : t('ai.expand')}
@@ -383,8 +408,26 @@
 			{/if}
 		</div>
 
-		<div bind:this={messagesEl} class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-			{#if aiAssistant.messages.length === 0}
+		<div
+			bind:this={messagesEl}
+			class="min-h-0 flex-1 px-4 py-3 {showArtifacts
+				? 'flex flex-col overflow-hidden'
+				: 'overflow-y-auto'}"
+		>
+			{#if showArtifacts}
+				<AiArtifactsPanel
+					artifacts={viewArtifacts}
+					class="h-full"
+					onJump={(id) => {
+						showArtifacts = false;
+						void tick().then(() =>
+							document
+								.getElementById(`ai-msg-${id}`)
+								?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+						);
+					}}
+				/>
+			{:else if aiAssistant.messages.length === 0}
 				<div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted)/60 p-4">
 					<h3 class="font-display text-[14px] font-semibold">{t('ai.welcomeTitle')}</h3>
 					<p class="mt-1 text-[12px] leading-relaxed text-(--ui-text-muted)">
@@ -415,7 +458,7 @@
 				<div class="space-y-4">
 					{#each aiAssistant.messages as message (message.id)}
 						{#if message.role === 'user'}
-							<div class="flex justify-end">
+							<div id={`ai-msg-${message.id}`} class="flex scroll-mt-20 justify-end">
 								<div
 									class="max-w-[85%] rounded-2xl rounded-br-md bg-primary-500 px-3.5 py-2 text-[13px] text-white"
 								>
@@ -434,7 +477,7 @@
 								</div>
 							</div>
 						{:else}
-							<div class="flex gap-2">
+							<div id={`ai-msg-${message.id}`} class="flex scroll-mt-20 gap-2">
 								<div
 									class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10 text-primary-500"
 								>
