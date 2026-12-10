@@ -3,7 +3,6 @@
 	import { fly } from 'svelte/transition';
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import BnosMark from '$lib/components/BnosMark.svelte';
 	import AiMessage from './AiMessage.svelte';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
@@ -137,6 +136,7 @@
 	}
 
 	async function send() {
+		if (aiAssistant.busy) return;
 		const text = prompt;
 		if (!text.trim() && attachments.length === 0) return;
 		prompt = '';
@@ -242,9 +242,9 @@
 	>
 		<header class="flex items-start gap-2.5 border-b border-(--ui-border-muted) px-4 py-3">
 			<div
-				class="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-500/10 text-(--ui-text)"
+				class="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-500/10 text-primary-500"
 			>
-				<BnosMark class="size-5" />
+				<Icon name="lucide:sparkles" class="size-5" />
 			</div>
 			<div class="min-w-0 flex-1">
 				<div class="flex items-center gap-1.5">
@@ -436,9 +436,9 @@
 						{:else}
 							<div class="flex gap-2">
 								<div
-									class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10 text-(--ui-text)"
+									class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10 text-primary-500"
 								>
-									<BnosMark class="size-4" />
+									<Icon name="lucide:sparkles" class="size-4" />
 								</div>
 								<div class="min-w-0 flex-1">
 									{#if message.content}
@@ -481,9 +481,9 @@
 					{#if aiAssistant.busy && aiAssistant.messages[aiAssistant.messages.length - 1]?.role === 'user'}
 						<div class="flex gap-2">
 							<div
-								class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10"
+								class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary-500/10 text-primary-500"
 							>
-								<BnosMark class="size-4" />
+								<Icon name="lucide:sparkles" class="size-4" />
 							</div>
 							<div class="flex items-center gap-1.5 py-1">
 								<span class="size-1.5 animate-pulse rounded-full bg-primary-500"></span>
@@ -568,18 +568,27 @@
 					<span class="ml-auto hidden text-[10px] text-(--ui-text-dimmed) sm:block">
 						{t('ai.disclaimer')}
 					</span>
-					<button
-						type="button"
-						class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-						aria-label={t('ai.send')}
-						disabled={aiAssistant.busy || (!prompt.trim() && attachments.length === 0)}
-						onclick={() => void send()}
-					>
-						<Icon
-							name={aiAssistant.busy ? 'lucide:loader-circle' : 'lucide:send'}
-							class="size-3.5 {aiAssistant.busy ? 'animate-spin' : ''}"
-						/>
-					</button>
+					{#if aiAssistant.busy}
+						<button
+							type="button"
+							class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90"
+							aria-label={t('ai.stop')}
+							title={t('ai.stop')}
+							onclick={() => aiAssistant.cancel()}
+						>
+							<Icon name="lucide:square" class="size-3.5 fill-current" />
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="grid size-8 shrink-0 place-items-center rounded-full bg-primary-500 text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+							aria-label={t('ai.send')}
+							disabled={!prompt.trim() && attachments.length === 0}
+							onclick={() => void send()}
+						>
+							<Icon name="lucide:send" class="size-3.5" />
+						</button>
+					{/if}
 				</div>
 			</div>
 			<div class="mt-1.5 flex items-center justify-between px-1">

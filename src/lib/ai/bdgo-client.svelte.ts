@@ -684,6 +684,7 @@ class BdgoAiClient {
 		context: string;
 		messages: BdgoChatMessage[];
 		onDelta?: (delta: string, fullText: string) => void;
+		signal?: AbortSignal;
 	}): Promise<string> {
 		const baseUrl = normalizeUrl(aiSettings.state.bdgo.baseUrl);
 		if (!baseUrl) throw new Error('Invalid bdgo AI service URL');
@@ -706,7 +707,8 @@ class BdgoAiClient {
 				messages: params.messages
 			}),
 			credentials: 'omit',
-			cache: 'no-store'
+			cache: 'no-store',
+			signal: params.signal
 		});
 
 		if (res.status === 401) {

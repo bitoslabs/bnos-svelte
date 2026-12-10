@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import BnosMark from '$lib/components/BnosMark.svelte';
 	import { aiAssistant } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
 	import { session } from '$nostr/session.svelte';
@@ -34,7 +33,7 @@
 				title={t('ai.fab.ask')}
 				onclick={() => aiAssistant.toggleDrawer(true)}
 			>
-				<BnosMark class="size-4 text-(--ui-text)" />
+				<Icon name="lucide:sparkles" class="size-4 text-primary-500" />
 				<span class="text-[12.5px] font-semibold text-(--ui-text)">{t('ai.fab.ask')}</span>
 			</button>
 		</div>

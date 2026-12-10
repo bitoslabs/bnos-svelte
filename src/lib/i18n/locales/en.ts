@@ -1294,6 +1294,7 @@ export const en = {
 		},
 		placeholder: 'Ask about sales, stock, or promotions…',
 		send: 'Send',
+		stop: 'Stop generating',
 		clearChat: 'Clear chat',
 		disclaimer: 'Read-only · verify before acting',
 		welcomeTitle: 'How can I help?',

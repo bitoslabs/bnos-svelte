@@ -88,12 +88,18 @@ class AiAssistantStore {
 	busy = $state(false);
 	messages = $state<AiChatMessage[]>([]);
 	lastTraces = $state<AiContextTrace[]>([]);
+	#abortController: AbortController | null = null;
 
 	toggleDrawer(next?: boolean) {
 		this.open = next ?? !this.open;
 	}
 
+	cancel() {
+		this.#abortController?.abort();
+	}
+
 	clearChat() {
+		this.#abortController?.abort();
 		this.messages = [];
 		this.lastTraces = [];
 	}
@@ -119,9 +125,13 @@ class AiAssistantStore {
 			}
 		];
 		this.busy = true;
+		const controller = new AbortController();
+		this.#abortController = controller;
+		const { signal } = controller;
 
 		try {
 			const scoped = await buildScopedBusinessContext();
+			if (signal.aborted) return;
 			this.lastTraces = scoped.traces;
 			const mode = aiSettings.state.mode;
 
@@ -147,15 +157,23 @@ class AiAssistantStore {
 				];
 
 				try {
-					const content = await this.callBdgo(scoped, (fullText) => {
-						this.messages = this.messages.map((m) =>
-							m.id === streamId ? { ...m, content: fullText } : m
-						);
-					});
+					const content = await this.callBdgo(
+						scoped,
+						(fullText) => {
+							this.messages = this.messages.map((m) =>
+								m.id === streamId ? { ...m, content: fullText } : m
+							);
+						},
+						signal
+					);
 					this.messages = this.messages.map((m) =>
 						m.id === streamId ? { ...m, content, streaming: false } : m
 					);
 				} catch (err) {
+					if (signal.aborted) {
+						this.finishStoppedStream(streamId);
+						return;
+					}
 					const reason = err instanceof Error ? err.message : 'AI service unreachable';
 					this.messages = this.messages.map((m) =>
 						m.id === streamId
@@ -181,9 +199,11 @@ class AiAssistantStore {
 			}
 
 			try {
-				const content = await this.callCustomProvider(apiKey, scoped);
+				const content = await this.callCustomProvider(apiKey, scoped, signal);
+				if (signal.aborted) return;
 				this.pushAssistant(content, 'custom', scoped);
 			} catch {
+				if (signal.aborted) return;
 				this.pushAssistant(
 					offlineReply(displayPrompt, scoped, `${preset.label} unreachable or CORS-blocked`),
 					'local-offline',
@@ -192,7 +212,14 @@ class AiAssistantStore {
 			}
 		} finally {
 			this.busy = false;
+			if (this.#abortController === controller) this.#abortController = null;
 		}
+	}
+
+	private finishStoppedStream(streamId: string) {
+		this.messages = this.messages
+			.filter((m) => m.id !== streamId || m.content.trim().length > 0)
+			.map((m) => (m.id === streamId ? { ...m, streaming: false } : m));
 	}
 
 	private pushAssistant(content: string, source: AiSource, scoped: ScopedBusinessContext) {
@@ -232,16 +259,22 @@ class AiAssistantStore {
 
 	private async callBdgo(
 		scoped: ScopedBusinessContext,
-		onDelta: (fullText: string) => void
+		onDelta: (fullText: string) => void,
+		signal?: AbortSignal
 	): Promise<string> {
 		return bdgoAi.chat({
 			context: `${SYSTEM_HINT}\n\n${scoped.contextText}`,
 			messages: this.chatMessages(),
-			onDelta: (_delta, fullText) => onDelta(fullText)
+			onDelta: (_delta, fullText) => onDelta(fullText),
+			signal
 		});
 	}
 
-	private async callCustomProvider(apiKey: string, scoped: ScopedBusinessContext): Promise<string> {
+	private async callCustomProvider(
+		apiKey: string,
+		scoped: ScopedBusinessContext,
+		signal?: AbortSignal
+	): Promise<string> {
 		const custom = aiSettings.state.custom;
 		const base = custom.baseUrl.trim().replace(/\/+$/, '');
 		const systemPrompt = `${SYSTEM_HINT}\n\n${scoped.contextText}`;
@@ -283,7 +316,8 @@ class AiAssistantStore {
 					temperature: custom.temperature ?? 0.3,
 					system: systemPrompt,
 					messages
-				})
+				}),
+				signal
 			});
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			const data = (await res.json()) as { content?: { text?: string }[] };
@@ -315,7 +349,8 @@ class AiAssistantStore {
 				temperature: custom.temperature ?? 0.3,
 				max_tokens: custom.maxOutputTokens || 2048,
 				messages: [{ role: 'system', content: systemPrompt }, ...messages]
-			})
+			}),
+			signal
 		});
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		const data = (await res.json()) as {
