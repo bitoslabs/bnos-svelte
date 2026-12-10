@@ -18,6 +18,7 @@ import {
 	type AiContextTrace,
 	type ScopedBusinessContext
 } from './context';
+import { applyProposal, parseActions, type AiActionProposal } from './actions';
 
 export type AiSource = 'bdgo' | 'custom' | 'local-offline';
 
@@ -39,6 +40,7 @@ export interface AiChatMessage {
 	streaming?: boolean;
 	attachments?: AiAttachment[];
 	traces?: AiContextTrace[];
+	actions?: AiActionProposal[];
 }
 
 export interface AiSession {
@@ -81,8 +83,35 @@ function isSession(value: unknown): value is AiSession {
 const SYSTEM_HINT =
 	'You are BNOS AI, a concise commerce copilot for a point-of-sale and retail business. ' +
 	'Answer using only the provided aggregate context; never invent sales, stock, or customer data. ' +
-	'You cannot change records — give clear recommendations the cashier or owner can apply themselves. ' +
 	'Format replies with short Markdown headings, tables, and bullet lists.';
+
+const ACTION_HINT =
+	' You may PROPOSE creating, updating, or deleting records only when the user explicitly asks. ' +
+	'Never claim it is saved — the user must approve it first. Use kind "<entity>.<op>", where entity ' +
+	'is one of product, category, unit, modifierGroup, customer, supplier, expense, income, promotion, ' +
+	'membership, staff and op is create, update, or delete. You may emit MULTIPLE fenced blocks (one per record) when the ' +
+	'user asks to add several — e.g. one product.create block per item, up to 20. Each block becomes its ' +
+	'own approval card. A block may hold one action object or a JSON array of them. Example of one block:\n' +
+	'```action\n{"kind":"customer.update","target":"Jane Doe","payload":{"phone":"+1 555 0199"}}\n```\n' +
+	'For create, omit target and put fields in payload. For update, set target (the record name or ' +
+	'number) and put only the changed fields in payload. For delete, set target and an empty payload. ' +
+	'Payloads use plain field names (name, price, amount, category, type, value, period, role, email, ' +
+	'phone, address, description, sku, payee, payer, contactName, status). Products also accept image ' +
+	'(URL), images (URL array), barcode, costPrice, compareAtPrice, tags, available, isPublic, ' +
+	'trackInventory, unitId, stockLevel, lowStockThreshold, sortOrder, prepTime, minimumPrice, taxRate, ' +
+	'taxInclusive, taxable; product status is active|inactive|archived|draft. Categories accept icon, ' +
+	'color, sortOrder, parent (name), status (active|inactive); units accept symbol, precision, type, ' +
+	'baseUnit (name), conversionFactor; modifier groups accept selectionType, required, minSelections, ' +
+	'maxSelections, modifiers. Numbers are plain numbers. ' +
+	'Omit unknown fields and never invent IDs. Never create or modify orders, payments, or stock ' +
+	'movements.';
+
+function systemHint(): string {
+	const base = aiSettings.state.safety.allowAiActions
+		? SYSTEM_HINT.replace('You cannot change records', 'You can propose new catalog records')
+		: `${SYSTEM_HINT} You cannot change records — give clear recommendations the cashier or owner can apply themselves.`;
+	return aiSettings.state.safety.allowAiActions ? `${base}${ACTION_HINT}` : base;
+}
 
 let seq = 0;
 const makeId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
@@ -369,8 +398,16 @@ class AiAssistantStore {
 						},
 						signal
 					);
+					const parsed = this.parseForMessage(streamId, content);
 					this.messages = this.messages.map((m) =>
-						m.id === streamId ? { ...m, content, streaming: false } : m
+						m.id === streamId
+							? {
+									...m,
+									content: parsed.content,
+									streaming: false,
+									actions: parsed.actions.length ? parsed.actions : undefined
+								}
+							: m
 					);
 				} catch (err) {
 					if (signal.aborted) {
@@ -426,18 +463,53 @@ class AiAssistantStore {
 			.map((m) => (m.id === streamId ? { ...m, streaming: false } : m));
 	}
 
+	private parseForMessage(id: string, content: string) {
+		if (!aiSettings.state.safety.allowAiActions) {
+			return { content, actions: [] as AiActionProposal[] };
+		}
+		return parseActions(id, content);
+	}
+
 	private pushAssistant(content: string, source: AiSource, scoped: ScopedBusinessContext) {
+		const id = makeId('msg');
+		const parsed = this.parseForMessage(id, content);
 		this.messages = [
 			...this.messages,
 			{
-				id: makeId('msg'),
+				id,
 				role: 'assistant',
-				content,
+				content: parsed.content,
 				createdAt: new Date().toISOString(),
 				source,
-				traces: scoped.traces
+				traces: scoped.traces,
+				actions: parsed.actions.length ? parsed.actions : undefined
 			}
 		];
+	}
+
+	async approveAction(messageId: string, actionId: string) {
+		if (!aiSettings.state.safety.allowAiActions) return;
+		const action = this.messages
+			.find((message) => message.id === messageId)
+			?.actions?.find((item) => item.id === actionId);
+		if (!action || action.status !== 'pending') return;
+		try {
+			await applyProposal(action);
+			action.status = 'approved';
+		} catch (error) {
+			action.status = 'error';
+			action.error = error instanceof Error ? error.message : 'Could not apply this action.';
+		}
+		this.syncActive();
+	}
+
+	rejectAction(messageId: string, actionId: string) {
+		const action = this.messages
+			.find((message) => message.id === messageId)
+			?.actions?.find((item) => item.id === actionId);
+		if (!action) return;
+		action.status = 'rejected';
+		this.syncActive();
 	}
 
 	private chatMessages(): BdgoChatMessage[] {
@@ -467,7 +539,7 @@ class AiAssistantStore {
 		signal?: AbortSignal
 	): Promise<string> {
 		return bdgoAi.chat({
-			context: `${SYSTEM_HINT}\n\n${scoped.contextText}`,
+			context: `${systemHint()}\n\n${scoped.contextText}`,
 			messages: this.chatMessages(),
 			onDelta: (_delta, fullText) => onDelta(fullText),
 			signal
@@ -481,7 +553,7 @@ class AiAssistantStore {
 	): Promise<string> {
 		const custom = aiSettings.state.custom;
 		const base = custom.baseUrl.trim().replace(/\/+$/, '');
-		const systemPrompt = `${SYSTEM_HINT}\n\n${scoped.contextText}`;
+		const systemPrompt = `${systemHint()}\n\n${scoped.contextText}`;
 		const recent = this.messages.filter((m) => m.content.trim()).slice(-8);
 
 		if (custom.provider === 'anthropic') {

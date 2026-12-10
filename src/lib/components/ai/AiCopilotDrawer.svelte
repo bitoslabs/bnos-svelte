@@ -6,6 +6,7 @@
 	import AiMessage from './AiMessage.svelte';
 	import AiArtifactsPanel from './AiArtifactsPanel.svelte';
 	import AiSessionList from './AiSessionList.svelte';
+	import AiActionList from './AiActionList.svelte';
 	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import { aiAssistant, type AiAttachment } from '$lib/ai/assistant.svelte';
 	import { aiSettings } from '$lib/ai/settings.svelte';
@@ -420,8 +421,11 @@
 			<span
 				class="inline-flex items-center gap-1 rounded-full border border-(--ui-border) bg-(--ui-bg-muted) px-2 py-0.5 text-[10.5px] font-medium text-(--ui-text-muted)"
 			>
-				<Icon name="lucide:lock" class="size-3" />
-				{t('ai.readOnly')}
+				<Icon
+					name={aiSettings.state.safety.allowAiActions ? 'lucide:shield-check' : 'lucide:lock'}
+					class="size-3"
+				/>
+				{aiSettings.state.safety.allowAiActions ? t('ai.approvalRequired') : t('ai.readOnly')}
 			</span>
 			{#if isBdgo && bdgoAi.freeTier && typeof bdgoAi.freeTier.remaining === 'number'}
 				<span
@@ -592,6 +596,9 @@
 												class="size-1.5 animate-pulse rounded-full bg-primary-500 [animation-delay:240ms]"
 											></span>
 										</div>
+									{/if}
+									{#if message.actions?.length}
+										<AiActionList messageId={message.id} actions={message.actions} />
 									{/if}
 									{#if message.streaming && message.content}
 										<span

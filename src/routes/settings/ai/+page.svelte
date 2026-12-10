@@ -644,5 +644,12 @@
 				onCheckedChange={(v) => aiSettings.setSafety({ showContextDetails: v })}
 			/>
 		</SettingRow>
+		<SettingRow title={t('ai.allowActions')} description={t('ai.allowActionsDesc')}>
+			<Switch
+				checked={ai.safety.allowAiActions}
+				label={t('ai.allowActions')}
+				onCheckedChange={(v) => aiSettings.setSafety({ allowAiActions: v })}
+			/>
+		</SettingRow>
 	</SettingsSection>
 </div>

@@ -5,6 +5,7 @@
 	import AiMessage from '$lib/components/ai/AiMessage.svelte';
 	import AiArtifactsPanel from '$lib/components/ai/AiArtifactsPanel.svelte';
 	import AiSessionList from '$lib/components/ai/AiSessionList.svelte';
+	import AiActionList from '$lib/components/ai/AiActionList.svelte';
 	import { extractAiArtifacts } from '$lib/ai/artifacts';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -498,6 +499,9 @@
 													class="size-1.5 animate-pulse rounded-full bg-primary-500 [animation-delay:240ms]"
 												></span>
 											</div>
+										{/if}
+										{#if message.actions?.length}
+											<AiActionList messageId={message.id} actions={message.actions} />
 										{/if}
 										{#if message.streaming && message.content}
 											<span

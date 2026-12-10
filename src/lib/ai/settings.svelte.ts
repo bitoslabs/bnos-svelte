@@ -86,6 +86,8 @@ export interface AiSafetySettings {
 	allowLocalReadTools: boolean;
 	/** Show which context scopes were sent under each answer. */
 	showContextDetails: boolean;
+	/** Let the copilot propose new catalog records (products/categories). */
+	allowAiActions: boolean;
 }
 
 export interface AiSettings {
@@ -133,7 +135,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
 	},
 	safety: {
 		allowLocalReadTools: true,
-		showContextDetails: false
+		showContextDetails: false,
+		allowAiActions: false
 	}
 };
 

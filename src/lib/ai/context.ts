@@ -265,13 +265,40 @@ export async function buildScopedBusinessContext(): Promise<ScopedBusinessContex
 		lines.push(blockedLine('Catalog', access.catalog));
 	} else {
 		const products = glo.all<Product, typeof TYPE.product>(TYPE.product);
-		const categories = glo.all(TYPE.category).length;
+		const categoryRows = glo.all(TYPE.category);
+		const categories = categoryRows.length;
 		const units = glo.all(TYPE.unit).length;
 		const active = products.filter((product) => product.data.available !== false).length;
 		counts.products = products.length;
 		lines.push(
 			`Catalog: ${products.length} products (${active} available), ${categories} categories, ${units} units.`
 		);
+		const productNames = products
+			.map((product) => String(product.data.name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 40);
+		if (productNames.length) {
+			lines.push(
+				`Product names: ${productNames.join(', ')}${products.length > productNames.length ? ', …' : ''}.`
+			);
+		}
+		const categoryNames = categoryRows
+			.map((category) => String((category.data as { name?: string }).name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 30);
+		if (categoryNames.length) lines.push(`Category names: ${categoryNames.join(', ')}.`);
+		const unitNames = glo
+			.all(TYPE.unit)
+			.map((unit) => String((unit.data as { name?: string }).name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 20);
+		if (unitNames.length) lines.push(`Unit names: ${unitNames.join(', ')}.`);
+		const modifierNames = glo
+			.all(TYPE.modifierGroup)
+			.map((group) => String((group.data as { name?: string }).name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 20);
+		if (modifierNames.length) lines.push(`Modifier group names: ${modifierNames.join(', ')}.`);
 		traces.push({
 			tool: 'read_catalog',
 			summary: `${products.length} products · ${categories} categories · ${units} units`
@@ -283,7 +310,8 @@ export async function buildScopedBusinessContext(): Promise<ScopedBusinessContex
 	} else {
 		const products = glo.all<Product, typeof TYPE.product>(TYPE.product);
 		const low = lowStockSummary(products, 8);
-		const suppliers = glo.all(TYPE.supplier).length;
+		const supplierRows = glo.all(TYPE.supplier);
+		const suppliers = supplierRows.length;
 		const lowNames = low.items
 			.slice(0, 6)
 			.map((p) => `${p.name} (${p.stock})`)
@@ -295,6 +323,11 @@ export async function buildScopedBusinessContext(): Promise<ScopedBusinessContex
 			`Inventory: ${products.length} tracked products, ${low.low} low-stock, ${low.out} out-of-stock, ${suppliers} suppliers.` +
 				(lowNames ? ` Attention: ${lowNames}.` : '')
 		);
+		const supplierNames = supplierRows
+			.map((supplier) => String((supplier.data as { name?: string }).name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 20);
+		if (supplierNames.length) lines.push(`Supplier names: ${supplierNames.join(', ')}.`);
 		traces.push({
 			tool: 'read_inventory',
 			summary: `${low.low} low · ${low.out} out · ${suppliers} suppliers`
@@ -308,8 +341,13 @@ export async function buildScopedBusinessContext(): Promise<ScopedBusinessContex
 		const memberships = glo.all(TYPE.membership).length;
 		counts.customers = customers.length;
 		lines.push(
-			`Customers: ${customers.length} customer records${memberships ? `, ${memberships} memberships` : ''} (aggregate counts only).`
+			`Customers: ${customers.length} customer records${memberships ? `, ${memberships} memberships` : ''}.`
 		);
+		const customerNames = customers
+			.map((customer) => String((customer.data as { name?: string }).name ?? '').trim())
+			.filter(Boolean)
+			.slice(0, 30);
+		if (customerNames.length) lines.push(`Customer names: ${customerNames.join(', ')}.`);
 		traces.push({
 			tool: 'read_customers',
 			summary: `${customers.length} customers · ${memberships} memberships`

@@ -1286,6 +1286,42 @@ export const en = {
 			rename: 'Rename',
 			delete: 'Delete'
 		},
+		allowActions: 'Allow AI to change records',
+		allowActionsDesc:
+			'Let the copilot propose creating, updating, and deleting records. You approve each change before it is saved.',
+		approvalRequired: 'Approval required',
+		action: {
+			verb: {
+				create: 'Create',
+				update: 'Update',
+				delete: 'Delete'
+			},
+			entity: {
+				product: 'product',
+				category: 'category',
+				customer: 'customer',
+				supplier: 'supplier',
+				expense: 'expense',
+				income: 'income',
+				promotion: 'promotion',
+				membership: 'membership',
+				staff: 'staff member'
+			},
+			target: 'Record',
+			save: 'Save changes',
+			approve: 'Create',
+			reject: 'Dismiss',
+			approved: 'Applied',
+			rejected: 'Dismissed',
+			failed: 'Failed',
+			pending: 'Needs approval',
+			bulkCount: '{count} changes to review',
+			approveAll: 'Approve all',
+			rejectAll: 'Dismiss all',
+			confirmDelete: 'Confirm delete',
+			deleteWarning: 'This removes the record and cannot be undone.',
+			untitled: 'Untitled'
+		},
 		full: {
 			title: 'AI workspace',
 			description: 'Chat streams on the side while the result builds in the main pane.',
