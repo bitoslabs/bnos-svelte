@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -23,6 +23,12 @@
 	import { organizationKey } from '$lib/crypto/organization-key.svelte';
 	import { dataSync } from '$nostr/sync.svelte';
 	import AppSidebar from '$lib/components/AppSidebar.svelte';
+	import AiCopilotDrawer from '$lib/components/ai/AiCopilotDrawer.svelte';
+	import AiFab from '$lib/components/ai/AiFab.svelte';
+	import AiTopupModal from '$lib/components/ai/AiTopupModal.svelte';
+	import { aiSettings } from '$lib/ai/settings.svelte';
+	import { aiSecrets } from '$lib/ai/secrets.svelte';
+	import { bdgoAi } from '$lib/ai/bdgo-client.svelte';
 	import { sidebarState, loadCollapsed as loadSidebarCollapsed } from '$lib/sidebar-state.svelte';
 	import AppTopbar from '$lib/components/AppTopbar.svelte';
 	import BottomTabBar from '$lib/components/mobile/BottomTabBar.svelte';
@@ -43,7 +49,6 @@
 	import { dataService } from '$lib/data-service/state.svelte';
 	import { permissionForPath } from '$lib/nav';
 	import { permissions } from '$lib/permissions.svelte';
-	import favicon from '$lib/assets/favicon.svg';
 
 	let { children } = $props();
 	let drawerOpen = $state(false);
@@ -85,6 +90,8 @@
 		preferences.load();
 		preferences.apply();
 		features.load();
+		aiSettings.load();
+		aiSecrets.load(aiSettings.state.custom.storagePolicy);
 		media.load();
 		relays.load();
 		// Wire relay/sync system events into the notification center (idempotent;
@@ -168,6 +175,12 @@
 	$effect(() => {
 		if (!session.hydrated || !tenant.hydrated) return;
 		dataService.syncContext(tenant.state.organizationId, session.pubkey ?? '');
+	});
+
+	$effect(() => {
+		if (!tenant.hydrated) return;
+		const orgId = tenant.state.organizationId;
+		untrack(() => bdgoAi.syncWorkspaceForOrg(orgId));
 	});
 
 	$effect(() => {
@@ -256,7 +269,6 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
 	{#if pwaInfo}
 		<link
 			rel="manifest"
@@ -355,4 +367,9 @@
 {#if !isPublicRoute}
 	<WorkspacePicker />
 	<RemoteSignerBanner />
+	<AiCopilotDrawer />
+	<AiTopupModal />
+	{#if !isPosRoute && page.url.pathname !== '/assistant'}
+		<AiFab />
+	{/if}
 {/if}

@@ -62,6 +62,7 @@ export interface RoutePermission {
  * non-admin) from editing their Nostr profile or device appearance.
  */
 export const selfServiceRoutes = new Set([
+	'/assistant',
 	'/profile',
 	'/settings',
 	'/settings/profile',
@@ -100,6 +101,7 @@ export const routePermissions: Record<string, RoutePermission> = {
 	'/settings/store': { resource: 'settings', action: 'write' },
 	'/settings/general': { resource: 'settings', action: 'write' },
 	'/settings/features': { resource: 'settings', action: 'write' },
+	'/settings/ai': { resource: 'settings', action: 'write' },
 	'/settings/payment-methods': { resource: 'settings', action: 'write' },
 	'/settings/receipt': { resource: 'settings', action: 'write' },
 	'/settings/media': { resource: 'settings', action: 'write' },

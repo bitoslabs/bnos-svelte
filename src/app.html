@@ -2,8 +2,10 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
-		<link rel="icon" href="%sveltekit.assets%/favicon.ico" sizes="any" />
-		<link rel="icon" type="image/png" href="%sveltekit.assets%/favicon.png" />
+		<!-- ICO fallback for older Safari and crawlers; modern browsers prefer the
+		     transparent, resolution-independent SVG. -->
+		<link rel="icon" href="%sveltekit.assets%/favicon.ico" sizes="32x32" />
+		<link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<!-- Default tab title: present before hydration (SSR is disabled), then
 		     refined per-route by each page's <svelte:head>. -->
