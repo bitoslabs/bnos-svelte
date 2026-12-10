@@ -59,6 +59,12 @@
 					labelKey: 'settings.features'
 				},
 				{
+					to: '/settings/ai',
+					icon: 'lucide:sparkles',
+					label: t('ai.settings'),
+					labelKey: 'ai.settings'
+				},
+				{
 					to: '/settings/payment-methods',
 					icon: 'lucide:credit-card',
 					label: t('settings.paymentMethods'),

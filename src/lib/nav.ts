@@ -100,6 +100,7 @@ export const routePermissions: Record<string, RoutePermission> = {
 	'/settings/store': { resource: 'settings', action: 'write' },
 	'/settings/general': { resource: 'settings', action: 'write' },
 	'/settings/features': { resource: 'settings', action: 'write' },
+	'/settings/ai': { resource: 'settings', action: 'write' },
 	'/settings/payment-methods': { resource: 'settings', action: 'write' },
 	'/settings/receipt': { resource: 'settings', action: 'write' },
 	'/settings/media': { resource: 'settings', action: 'write' },
