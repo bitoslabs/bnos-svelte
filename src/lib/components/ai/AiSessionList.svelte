@@ -35,17 +35,21 @@
 	});
 
 	const groups = $derived.by(() => {
-		const buckets = new Map<string, AiSession[]>();
-		const order: string[] = [];
+		const buckets: { key: string; items: AiSession[] }[] = [];
 		for (const session of filtered) {
 			const key = bucketOf(session.updatedAt);
-			if (!buckets.has(key)) {
-				buckets.set(key, []);
-				order.push(key);
+			let bucket = buckets.find((entry) => entry.key === key);
+			if (!bucket) {
+				bucket = { key, items: [] };
+				buckets.push(bucket);
 			}
-			buckets.get(key)!.push(session);
+			bucket.items.push(session);
 		}
-		return order.map((key) => ({ key, label: bucketLabel(key), items: buckets.get(key)! }));
+		return buckets.map((entry) => ({
+			key: entry.key,
+			label: bucketLabel(entry.key),
+			items: entry.items
+		}));
 	});
 
 	function previewOf(session: AiSession): string {
