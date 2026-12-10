@@ -1315,6 +1315,8 @@ export const en = {
 			rejected: 'Dismissed',
 			failed: 'Failed',
 			pending: 'Needs approval',
+			countProducts: '{count} products',
+			countCategories: '{count} categories',
 			bulkCount: '{count} changes to review',
 			approveAll: 'Approve all',
 			rejectAll: 'Dismiss all',

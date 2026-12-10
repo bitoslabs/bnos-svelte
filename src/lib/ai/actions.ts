@@ -149,6 +149,36 @@ function num(value: unknown): number | undefined {
 	return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/**
+ * Parse amounts as people write them (e.g. "15,000₭", "K15,000", "LAK 15000",
+ * "10%"). Handles both comma- and dot-thousands conventions.
+ */
+function parseAmount(value: unknown): number | undefined {
+	if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+	if (typeof value !== 'string') return undefined;
+	let text = value.trim().toLowerCase();
+	if (!text) return undefined;
+	text = text.replace(/[₭$€£¥%]/g, '').replace(/[^\d.,-]/g, '');
+	if (!text) return undefined;
+
+	const lastComma = text.lastIndexOf(',');
+	const lastDot = text.lastIndexOf('.');
+	if (lastComma !== -1 && lastDot !== -1) {
+		text = lastComma > lastDot ? text.replace(/\./g, '').replace(',', '.') : text.replace(/,/g, '');
+	} else if (lastComma !== -1) {
+		const parts = text.split(',');
+		const thousands = parts.length > 1 && parts.slice(1).every((part) => part.length === 3);
+		text = thousands ? text.replace(/,/g, '') : text.replace(',', '.');
+	} else if (lastDot !== -1) {
+		const parts = text.split('.');
+		const thousands = parts.length > 1 && parts.slice(1).every((part) => part.length === 3);
+		if (thousands) text = text.replace(/\./g, '');
+	}
+
+	const parsed = Number(text);
+	return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 function pick<T extends string>(
 	value: unknown,
 	allowed: readonly T[],
@@ -214,6 +244,44 @@ function findCategoryId(name: string): string | undefined {
 	return match?.id;
 }
 
+/** Resolve a category by name, creating it on demand (used by product create). */
+async function ensureCategoryId(name: string): Promise<string> {
+	const existing = findCategoryId(name);
+	if (existing) return existing;
+	const created = await glo.upsert(
+		TYPE.category,
+		{ name, active: true, status: 'active' },
+		{ id: newRecordId('category') }
+	);
+	return created.id;
+}
+
+function existingProductNames(): Set<string> {
+	return new Set(
+		glo
+			.all<Record<string, unknown>>(TYPE.product)
+			.map((product) =>
+				String(product.data.name ?? '')
+					.trim()
+					.toLowerCase()
+			)
+			.filter(Boolean)
+	);
+}
+
+function existingCategoryNames(): Set<string> {
+	return new Set(
+		glo
+			.all<Record<string, unknown>>(TYPE.category)
+			.map((category) =>
+				String(category.data.name ?? '')
+					.trim()
+					.toLowerCase()
+			)
+			.filter(Boolean)
+	);
+}
+
 /** Normalize a product payload so create/update share the same field handling. */
 function productFields(payload: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
@@ -224,19 +292,15 @@ function productFields(payload: Record<string, unknown>): Record<string, unknown
 		const value = str(payload[key]);
 		if (value) out[key] = value;
 	}
-	for (const key of [
-		'price',
-		'compareAtPrice',
-		'sortOrder',
-		'prepTime',
-		'minimumPrice',
-		'taxRate',
-		'stockLevel'
-	] as const) {
+	for (const key of ['price', 'compareAtPrice', 'minimumPrice', 'taxRate'] as const) {
+		const value = parseAmount(payload[key]);
+		if (value !== undefined) out[key] = value;
+	}
+	for (const key of ['sortOrder', 'prepTime', 'stockLevel'] as const) {
 		const value = num(payload[key]);
 		if (value !== undefined) out[key] = value;
 	}
-	const costPrice = num(payload.costPrice ?? payload.cost);
+	const costPrice = parseAmount(payload.costPrice ?? payload.cost);
 	if (costPrice !== undefined) out.costPrice = costPrice;
 
 	const status = pick(payload.status, PRODUCT_STATUS);
@@ -437,31 +501,61 @@ async function createRecord(
 ): Promise<void> {
 	switch (entity) {
 		case 'product': {
-			const fields = productFields(payload);
-			if (!fields.name) throw new Error('Product name is required.');
-			await glo.upsert(
-				TYPE.product,
-				{
-					currency: tenant.state.currency,
-					status: 'active',
-					available: true,
-					isPublic: false,
-					type: 'standard',
-					hasVariants: false,
-					...fields
-				},
-				{ id: newRecordId('product') }
-			);
+			const items = Array.isArray(payload.items)
+				? (payload.items as unknown[])
+				: [payload as unknown];
+			const existing = existingProductNames();
+			let created = 0;
+			for (const raw of items) {
+				if (!raw || typeof raw !== 'object') continue;
+				const item = raw as Record<string, unknown>;
+				const fields = productFields(item);
+				const name = str(fields.name);
+				if (!name || existing.has(name.toLowerCase())) continue;
+				const categoryName = str(item.category) ?? str(item.categoryName);
+				if (categoryName && !str(fields.categoryId)) {
+					fields.categoryId = await ensureCategoryId(categoryName);
+				}
+				await glo.upsert(
+					TYPE.product,
+					{
+						currency: tenant.state.currency,
+						status: 'active',
+						available: true,
+						isPublic: false,
+						type: 'standard',
+						hasVariants: false,
+						...fields
+					},
+					{ id: newRecordId('product') }
+				);
+				existing.add(name.toLowerCase());
+				created += 1;
+			}
+			if (!created) {
+				throw new Error('No new products to create (missing names or already existing).');
+			}
 			return;
 		}
 		case 'category': {
-			const fields = categoryFields(payload);
-			if (!fields.name) throw new Error('Category name is required.');
-			await glo.upsert(
-				TYPE.category,
-				{ active: true, status: 'active', ...fields },
-				{ id: newRecordId('category') }
-			);
+			const names = Array.isArray(payload.names) ? (payload.names as unknown[]) : [payload.name];
+			const existing = existingCategoryNames();
+			let created = 0;
+			for (const raw of names) {
+				const name = str(raw);
+				if (!name || existing.has(name.toLowerCase())) continue;
+				const fields = categoryFields({ ...payload, name });
+				await glo.upsert(
+					TYPE.category,
+					{ active: true, status: 'active', ...fields },
+					{ id: newRecordId('category') }
+				);
+				existing.add(name.toLowerCase());
+				created += 1;
+			}
+			if (!created) {
+				throw new Error('No new categories to create (missing names or already existing).');
+			}
 			return;
 		}
 		case 'unit': {
@@ -526,7 +620,7 @@ async function createRecord(
 		}
 		case 'expense': {
 			const description = str(payload.description);
-			const amount = num(payload.amount);
+			const amount = parseAmount(payload.amount);
 			if (!description) throw new Error('Expense description is required.');
 			if (amount === undefined || amount < 0)
 				throw new Error('A valid expense amount is required.');
@@ -550,7 +644,7 @@ async function createRecord(
 		}
 		case 'income': {
 			const description = str(payload.description);
-			const amount = num(payload.amount);
+			const amount = parseAmount(payload.amount);
 			if (!description) throw new Error('Income description is required.');
 			if (amount === undefined || amount < 0) throw new Error('A valid income amount is required.');
 			await glo.upsert<Income>(
@@ -573,7 +667,7 @@ async function createRecord(
 		}
 		case 'promotion': {
 			const name = str(payload.name);
-			const value = num(payload.value);
+			const value = parseAmount(payload.value);
 			if (!name) throw new Error('Promotion name is required.');
 			if (value === undefined) throw new Error('A promotion value is required.');
 			await glo.upsert<Promotion>(
@@ -583,7 +677,7 @@ async function createRecord(
 					type: pick(payload.type, PROMOTION_TYPES, 'percent')!,
 					value,
 					description: str(payload.description),
-					minimumSpend: num(payload.minimumSpend),
+					minimumSpend: parseAmount(payload.minimumSpend),
 					status: 'active',
 					active: true
 				},
@@ -593,7 +687,7 @@ async function createRecord(
 		}
 		case 'membership': {
 			const name = str(payload.name);
-			const price = num(payload.price);
+			const price = parseAmount(payload.price);
 			if (!name) throw new Error('Membership name is required.');
 			if (price === undefined) throw new Error('A membership price is required.');
 			await glo.upsert<Membership>(

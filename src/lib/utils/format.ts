@@ -122,6 +122,28 @@ export function localDayKey(value: string | number | Date): string {
 	return Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` : '';
 }
 
+const clockFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const shortDateFormatter = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const fullDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+	dateStyle: 'medium',
+	timeStyle: 'short'
+});
+
+/** Compact chat timestamp: clock time for today, month/day for older values. */
+export function formatChatTime(value: string | number | Date): string {
+	const d = value instanceof Date ? value : new Date(value);
+	if (!Number.isFinite(d.getTime())) return '';
+	return localDayKey(d) === localDayKey(new Date())
+		? clockFormatter.format(d)
+		: shortDateFormatter.format(d);
+}
+
+/** Full localized date + time, e.g. for hover tooltips. */
+export function formatDateTime(value: string | number | Date): string {
+	const d = value instanceof Date ? value : new Date(value);
+	return Number.isFinite(d.getTime()) ? fullDateTimeFormatter.format(d) : '';
+}
+
 export function relativeTime(isoOrEpoch: string | number): string {
 	const t = typeof isoOrEpoch === 'number' ? isoOrEpoch : new Date(isoOrEpoch).getTime();
 	if (!Number.isFinite(t)) return '';

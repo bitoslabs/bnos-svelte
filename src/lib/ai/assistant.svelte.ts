@@ -86,25 +86,20 @@ const SYSTEM_HINT =
 	'Format replies with short Markdown headings, tables, and bullet lists.';
 
 const ACTION_HINT =
-	' You may PROPOSE creating, updating, or deleting records only when the user explicitly asks. ' +
-	'Never claim it is saved — the user must approve it first. Use kind "<entity>.<op>", where entity ' +
-	'is one of product, category, unit, modifierGroup, customer, supplier, expense, income, promotion, ' +
-	'membership, staff and op is create, update, or delete. You may emit MULTIPLE fenced blocks (one per record) when the ' +
-	'user asks to add several — e.g. one product.create block per item, up to 20. Each block becomes its ' +
-	'own approval card. A block may hold one action object or a JSON array of them. Example of one block:\n' +
-	'```action\n{"kind":"customer.update","target":"Jane Doe","payload":{"phone":"+1 555 0199"}}\n```\n' +
-	'For create, omit target and put fields in payload. For update, set target (the record name or ' +
-	'number) and put only the changed fields in payload. For delete, set target and an empty payload. ' +
-	'Payloads use plain field names (name, price, amount, category, type, value, period, role, email, ' +
-	'phone, address, description, sku, payee, payer, contactName, status). Products also accept image ' +
-	'(URL), images (URL array), barcode, costPrice, compareAtPrice, tags, available, isPublic, ' +
-	'trackInventory, unitId, stockLevel, lowStockThreshold, sortOrder, prepTime, minimumPrice, taxRate, ' +
-	'taxInclusive, taxable; product status is active|inactive|archived|draft. Categories accept icon, ' +
-	'color, sortOrder, parent (name), status (active|inactive); units accept symbol, precision, type, ' +
-	'baseUnit (name), conversionFactor; modifier groups accept selectionType, required, minSelections, ' +
-	'maxSelections, modifiers. Numbers are plain numbers. ' +
-	'Omit unknown fields and never invent IDs. Never create or modify orders, payments, or stock ' +
-	'movements.';
+	' Always reply in the same language the user wrote in (Lao, Thai, or English) and use the store currency. ' +
+	'You may PROPOSE creating, updating, or deleting records only when the user explicitly asks. Never claim a record is saved — the user must approve it first. ' +
+	'Use kind "<entity>.<op>", where entity is one of product, category, unit, modifierGroup, customer, supplier, expense, income, promotion, membership, staff and op is create, update, or delete. ' +
+	'You may emit MULTIPLE fenced blocks (one per record or batch); a block may hold one action object or a JSON array. ' +
+	'BULK: category.create may use {"names":["Food","Drinks"]}; product.create may use {"items":[{...},{...}]} (up to 100). ' +
+	'Product categories are matched by name and auto-created when missing. Prices may be written as number or text ("15,000₭", "K15,000", "15000"); they are parsed to the store currency automatically. ' +
+	'For update set target (record name/number) and only changed fields; for delete set target and an empty payload. ' +
+	'Example — build a café catalog in one reply:\n' +
+	'```action\n{"kind":"category.create","payload":{"names":["Cafe","Drinks"]}}\n```\n' +
+	'```action\n{"kind":"product.create","payload":{"items":[{"name":"Espresso","price":15000,"category":"Cafe"},{"name":"Latte","price":25000,"category":"Cafe"},{"name":"Iced Tea","price":20000,"category":"Drinks"}]}}\n```\n' +
+	'Payloads use plain field names (name, price, amount, category, type, value, period, role, email, phone, address, description, sku, payee, payer, contactName, status). ' +
+	'Products also accept image (URL), images, barcode, costPrice, compareAtPrice, tags, available, isPublic, trackInventory, unitId, stockLevel, lowStockThreshold, sortOrder, prepTime, minimumPrice, taxRate, taxInclusive, taxable; status active|inactive|archived|draft. ' +
+	'Categories accept icon, color, sortOrder, parent (name), status; units accept symbol, precision, type, baseUnit (name), conversionFactor; modifier groups accept selectionType, required, minSelections, maxSelections, modifiers. ' +
+	'Omit unknown fields and never invent IDs. Never create or modify orders, payments, or stock movements.';
 
 function systemHint(): string {
 	const base = aiSettings.state.safety.allowAiActions

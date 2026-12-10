@@ -16,6 +16,7 @@
 	import { bdgoAi } from '$lib/ai/bdgo-client.svelte';
 	import { session } from '$nostr/session.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { formatChatTime, formatDateTime } from '$lib/utils/format';
 	import { t } from '$lib/i18n/i18n.svelte';
 
 	let prompt = $state('');
@@ -475,6 +476,12 @@
 											</div>
 										{/if}
 										<p class="whitespace-pre-line">{message.content}</p>
+										<time
+											class="mt-1 block text-right text-[10px] text-white/70"
+											datetime={message.createdAt}
+											title={formatDateTime(message.createdAt)}
+											>{formatChatTime(message.createdAt)}</time
+										>
 									</div>
 								</div>
 							{:else}
@@ -507,6 +514,14 @@
 											<span
 												class="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-primary-500 align-middle"
 											></span>
+										{/if}
+										{#if message.content && !message.streaming}
+											<time
+												class="mt-1 block text-[10px] text-(--ui-text-dimmed)"
+												datetime={message.createdAt}
+												title={formatDateTime(message.createdAt)}
+												>{formatChatTime(message.createdAt)}</time
+											>
 										{/if}
 									</div>
 								</div>

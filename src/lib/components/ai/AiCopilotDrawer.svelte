@@ -14,6 +14,7 @@
 	import { bdgoAi } from '$lib/ai/bdgo-client.svelte';
 	import { session } from '$nostr/session.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { formatChatTime, formatDateTime } from '$lib/utils/format';
 	import { i18n, t } from '$lib/i18n/i18n.svelte';
 
 	interface SpeechResult {
@@ -574,6 +575,12 @@
 										</div>
 									{/if}
 									<p class="whitespace-pre-line">{message.content}</p>
+									<time
+										class="mt-1 block text-right text-[10px] text-white/70"
+										datetime={message.createdAt}
+										title={formatDateTime(message.createdAt)}
+										>{formatChatTime(message.createdAt)}</time
+									>
 								</div>
 							</div>
 						{:else}
@@ -619,6 +626,14 @@
 									{/if}
 									{#if message.source === 'local-offline'}
 										<p class="mt-1 text-[10.5px] text-(--ui-text-dimmed)">{t('ai.status.local')}</p>
+									{/if}
+									{#if message.content && !message.streaming}
+										<time
+											class="mt-1 block text-[10px] text-(--ui-text-dimmed)"
+											datetime={message.createdAt}
+											title={formatDateTime(message.createdAt)}
+											>{formatChatTime(message.createdAt)}</time
+										>
 									{/if}
 								</div>
 							</div>

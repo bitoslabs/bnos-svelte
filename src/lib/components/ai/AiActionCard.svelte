@@ -18,11 +18,31 @@
 	const isDelete = $derived(op === 'delete');
 	const title = $derived(`${t(`ai.action.verb.${op}`)} ${t(`ai.action.entity.${entity}`)}`);
 
+	const bulkItems = $derived(
+		Array.isArray(proposal.payload.items)
+			? (proposal.payload.items as Record<string, unknown>[])
+			: null
+	);
+	const bulkNames = $derived(
+		Array.isArray(proposal.payload.names)
+			? (proposal.payload.names as unknown[]).map((name) => String(name)).filter(Boolean)
+			: null
+	);
+	const namesList = $derived(
+		bulkItems
+			? bulkItems.map((item) => String(item?.name ?? '')).filter(Boolean)
+			: (bulkNames ?? [])
+	);
+
 	const heading = $derived(
-		proposal.target ??
-			(typeof proposal.payload.name === 'string' && proposal.payload.name.trim()
-				? proposal.payload.name.trim()
-				: t('ai.action.untitled'))
+		bulkItems
+			? t('ai.action.countProducts', { count: bulkItems.length })
+			: bulkNames
+				? t('ai.action.countCategories', { count: bulkNames.length })
+				: (proposal.target ??
+					(typeof proposal.payload.name === 'string' && proposal.payload.name.trim()
+						? proposal.payload.name.trim()
+						: t('ai.action.untitled')))
 	);
 
 	const tone = $derived(
@@ -79,7 +99,7 @@
 
 	const fields = $derived(
 		Object.entries(proposal.payload)
-			.filter(([key]) => !(op === 'create' && key === 'name'))
+			.filter(([key]) => !(op === 'create' && key === 'name') && key !== 'items' && key !== 'names')
 			.map(([key, value]) => ({ key, label: humanize(key), value: display(value) }))
 			.filter((field) => field.value.length > 0)
 	);
@@ -124,6 +144,20 @@
 	</div>
 
 	<div class="mt-1.5 text-[13px] font-semibold text-(--ui-text)">{heading}</div>
+
+	{#if namesList.length}
+		<div class="mt-1 flex flex-wrap gap-1">
+			{#each namesList.slice(0, 10) as item, i (i)}
+				<span
+					class="rounded-md bg-(--ui-bg-muted) px-1.5 py-0.5 text-[10.5px] text-(--ui-text-muted)"
+					>{item}</span
+				>
+			{/each}
+			{#if namesList.length > 10}
+				<span class="px-1 text-[10.5px] text-(--ui-text-dimmed)">+{namesList.length - 10}</span>
+			{/if}
+		</div>
+	{/if}
 
 	{#if fields.length}
 		<div class="mt-1 space-y-0.5 text-[11px] text-(--ui-text-muted)">
