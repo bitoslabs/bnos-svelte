@@ -27,23 +27,29 @@
 
 	const paymentMethods = $derived(bdgoAi.paymentMethods);
 	const rails = $derived.by(() => {
-		const list: { id: Rail; label: string }[] = [];
+		const list: { id: Rail; label: string; icon: string }[] = [];
 		const pm = paymentMethods;
-		if (!pm || pm.lightning?.enabled)
-			list.push({ id: 'lightning', label: t('ai.topup.railLightning') });
-		if (pm?.bankQr?.enabled) {
-			if (pm.bankQr.currencies?.includes('LAK'))
-				list.push({ id: 'lak', label: t('ai.topup.railLak') });
-			if (pm.bankQr.currencies?.includes('THB'))
-				list.push({ id: 'thb', label: t('ai.topup.railThb') });
+		if (!pm || pm.lightning?.enabled) {
+			list.push({ id: 'lightning', label: t('ai.topup.railLightning'), icon: 'lucide:zap' });
 		}
-		return list.length ? list : [{ id: 'lightning' as Rail, label: t('ai.topup.railLightning') }];
+		if (pm?.bankQr?.enabled) {
+			if (pm.bankQr.currencies?.includes('LAK')) {
+				list.push({ id: 'lak', label: t('ai.topup.railLak'), icon: 'lucide:qr-code' });
+			}
+			if (pm.bankQr.currencies?.includes('THB')) {
+				list.push({ id: 'thb', label: t('ai.topup.railThb'), icon: 'lucide:qr-code' });
+			}
+		}
+		return list.length
+			? list
+			: [{ id: 'lightning' as Rail, label: t('ai.topup.railLightning'), icon: 'lucide:zap' }];
 	});
 
+	const railUnit = $derived(rail === 'lightning' ? 'sats' : rail === 'lak' ? 'LAK' : 'THB');
 	const packOptions = $derived(
 		bdgoAi.packs.map((pack) => ({
 			value: pack.id,
-			label: `${pack.label ?? pack.name ?? pack.id} · ${pack.credits} credits`
+			label: `${pack.label ?? pack.name ?? pack.id} · ${pack.credits} ${t('ai.credits')}`
 		}))
 	);
 
@@ -103,6 +109,14 @@
 					? pack.prices.LAK && `${formatUnits(pack.prices.LAK)} LAK`
 					: pack.prices.THB && `${formatUnits(pack.prices.THB)} THB`;
 		return price || '';
+	}
+
+	function resetOrder() {
+		activeOrder = null;
+		activePayload = '';
+		activeProvider = '';
+		copied = false;
+		errorMsg = null;
 	}
 
 	async function startTopup() {
@@ -174,15 +188,20 @@
 </script>
 
 <Dialog bind:open={bdgoAi.topupOpen} title={t('ai.topup.title')} size="md">
-	<div class="space-y-4 p-5">
+	<div class="space-y-4">
 		<div
-			class="flex items-center justify-between gap-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) px-3.5 py-2.5"
+			class="flex items-center justify-between gap-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) px-4 py-3"
 		>
-			<div class="text-[12px] text-(--ui-text-muted)">
-				{t('ai.balance')}:
-				<span class="ml-1 font-semibold text-(--ui-text)">
-					{bdgoAi.balanceUnits !== null ? formatUnits(bdgoAi.balanceUnits) : '—'}
-				</span>
+			<div class="min-w-0">
+				<div class="text-[10.5px] font-semibold tracking-wide text-(--ui-text-dimmed) uppercase">
+					{t('ai.balance')}
+				</div>
+				<div class="mt-0.5 flex items-baseline gap-1">
+					<span class="text-[18px] font-bold text-(--ui-text) tabular-nums">
+						{bdgoAi.balanceUnits !== null ? formatUnits(bdgoAi.balanceUnits) : '—'}
+					</span>
+					<span class="text-[11px] font-medium text-(--ui-text-dimmed)">{t('ai.credits')}</span>
+				</div>
 			</div>
 			{#if bdgoAi.freeTier && typeof bdgoAi.freeTier.remaining === 'number'}
 				<Badge color="info">
@@ -195,41 +214,63 @@
 		</div>
 
 		{#if loading}
-			<div class="flex items-center gap-2 py-6 text-[12px] text-(--ui-text-muted)">
-				<Icon name="lucide:loader-circle" class="size-4 animate-spin" />
-				{t('ai.topup.loading')}
+			<div class="flex flex-col items-center gap-2 py-8 text-(--ui-text-muted)">
+				<Icon name="lucide:loader-circle" class="size-5 animate-spin" />
+				<span class="text-[12px]">{t('ai.topup.loading')}</span>
 			</div>
 		{:else if activeOrder && activePayload}
 			<div class="space-y-3">
-				<div class="flex items-center justify-between gap-2">
-					<div class="text-[12px] font-semibold text-(--ui-text)">
-						{t('ai.topup.orderId')}
-						<span class="font-mono text-[11px] text-(--ui-text-dimmed)"
-							>{activeOrder.id.slice(0, 12)}</span
+				<div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) px-4 py-3">
+					<div class="flex items-start justify-between gap-3">
+						<div class="min-w-0">
+							<div
+								class="text-[10.5px] font-semibold tracking-wide text-(--ui-text-dimmed) uppercase"
+							>
+								{t('ai.topup.orderId')}
+							</div>
+							<div class="mt-0.5 truncate font-mono text-[11.5px] text-(--ui-text)">
+								{activeOrder.id}
+							</div>
+						</div>
+						<Badge
+							color={activeOrder.status === 'paid'
+								? 'success'
+								: activeOrder.status === 'pending'
+									? 'warning'
+									: 'error'}
 						>
+							{activeOrder.status}
+						</Badge>
 					</div>
-					<Badge
-						color={activeOrder.status === 'paid'
-							? 'success'
-							: activeOrder.status === 'pending'
-								? 'warning'
-								: 'error'}
+					<div
+						class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-(--ui-border-muted) pt-2 text-[11.5px] text-(--ui-text-muted)"
 					>
-						{activeOrder.status}
-					</Badge>
+						<span>
+							{t('ai.topup.creditsFor', {
+								credits: formatUnits(activeOrder.creditsToGrant)
+							})}
+						</span>
+						{#if activeProvider}
+							<span class="text-(--ui-text-dimmed)">{activeProvider}</span>
+						{/if}
+					</div>
 				</div>
 
 				<div class="flex justify-center rounded-xl border border-(--ui-border) bg-white p-4">
 					<QrCode
 						value={activePayload}
-						size={220}
+						size={216}
 						badge={rail === 'lightning' ? 'lightning' : 'bank'}
 					/>
 				</div>
 
+				<p class="text-center text-[11px] text-(--ui-text-dimmed)">
+					{rail === 'lightning' ? t('ai.topup.scanLightning') : t('ai.topup.scanBank')}
+				</p>
+
 				<div class="flex flex-wrap items-center gap-2">
 					<Button
-						color="neutral"
+						color="primary"
 						variant="subtle"
 						size="sm"
 						icon="lucide:copy"
@@ -238,7 +279,7 @@
 						{copied ? t('common.copied') : t('ai.topup.copyPayload')}
 					</Button>
 					<Button
-						color="primary"
+						color="neutral"
 						variant="subtle"
 						size="sm"
 						icon={checking ? 'lucide:loader-circle' : 'lucide:refresh-cw'}
@@ -247,12 +288,13 @@
 					>
 						{t('ai.topup.checkStatus')}
 					</Button>
-					{#if activeProvider}
-						<span class="ml-auto text-[11px] text-(--ui-text-dimmed)">{activeProvider}</span>
-					{/if}
+					<Button color="neutral" variant="ghost" size="sm" onclick={resetOrder}>
+						{t('ai.topup.newOrder')}
+					</Button>
 				</div>
+
 				{#if activeOrder.expiresAt}
-					<p class="text-[11px] text-(--ui-text-dimmed)">
+					<p class="text-center text-[11px] text-(--ui-text-dimmed)">
 						{t('ai.topup.expires', {
 							time: new Date(activeOrder.expiresAt).toLocaleTimeString([], {
 								hour: '2-digit',
@@ -265,63 +307,80 @@
 		{:else}
 			<div class="space-y-1.5">
 				<span class="text-[12px] font-semibold text-(--ui-text)">{t('ai.topup.payWith')}</span>
-				<div class="grid grid-cols-3 gap-2">
+				<div
+					class="grid gap-2"
+					style={`grid-template-columns: repeat(${rails.length}, minmax(0, 1fr));`}
+				>
 					{#each rails as option (option.id)}
 						<button
 							type="button"
 							onclick={() => (rail = option.id)}
-							class="rounded-xl border px-2.5 py-2 text-[12px] font-medium transition-colors {rail ===
+							class="flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-[12px] font-medium transition-colors {rail ===
 							option.id
 								? 'border-primary-500 bg-primary-500/10 text-(--ui-text)'
-								: 'border-(--ui-border) bg-(--ui-bg-muted) text-(--ui-text-muted)'}"
+								: 'border-(--ui-border) bg-(--ui-bg-muted) text-(--ui-text-muted) hover:text-(--ui-text)'}"
 						>
-							{option.label}
+							<Icon name={option.icon} class="size-3.5 shrink-0" />
+							<span class="truncate">{option.label}</span>
 						</button>
 					{/each}
 				</div>
 			</div>
 
 			{#if bdgoAi.packs.length}
-				<label class="block space-y-1">
-					<span class="text-[12px] font-semibold text-(--ui-text)">{t('ai.topup.creditPack')}</span>
-					<Select bind:value={selectedPackId} options={packOptions} />
-					{#if packPrice(selectedPackId)}
-						<span class="text-[11px] text-(--ui-text-dimmed)">{packPrice(selectedPackId)}</span>
-					{/if}
-				</label>
+				<div class="space-y-1.5">
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-[12px] font-semibold text-(--ui-text)">
+							{t('ai.topup.creditPack')}
+						</span>
+						{#if packPrice(selectedPackId)}
+							<span class="text-[11px] font-medium text-(--ui-text-muted)">
+								{packPrice(selectedPackId)}
+							</span>
+						{/if}
+					</div>
+					<Select class="w-full" bind:value={selectedPackId} options={packOptions} />
+				</div>
 			{/if}
 
-			<label class="block space-y-1">
-				<span class="text-[12px] font-semibold text-(--ui-text)">
-					{t('ai.topup.customAmount')}
-					<span class="font-normal text-(--ui-text-dimmed)"
-						>({rail === 'lightning' ? 'sats' : rail === 'lak' ? 'LAK' : 'THB'})</span
-					>
-				</span>
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-[12px] font-semibold text-(--ui-text)">
+						{t('ai.topup.customAmount')}
+					</span>
+					<span class="text-[11px] text-(--ui-text-dimmed)">{railUnit}</span>
+				</div>
 				<Input
+					class="w-full"
 					bind:value={customAmount}
 					type="number"
 					min="1"
-					placeholder={t('ai.topup.customPlaceholder')}
-				/>
-				<span class="text-[11px] text-(--ui-text-dimmed)">{t('ai.topup.customHint')}</span>
-			</label>
+					placeholder={t('ai.topup.optional')}
+				>
+					{#snippet trailing()}
+						<span class="pr-1 text-[11px] font-medium text-(--ui-text-dimmed)">{railUnit}</span>
+					{/snippet}
+				</Input>
+				<span class="block text-[11px] text-(--ui-text-dimmed)">{t('ai.topup.customHint')}</span>
+			</div>
 
 			<Button
 				color="primary"
 				variant="solid"
 				block
-				icon="lucide:zap"
+				icon={creating ? 'lucide:loader-circle' : 'lucide:zap'}
 				disabled={creating}
 				onclick={startTopup}
 			>
 				{creating ? t('ai.topup.creating') : t('ai.topup.create')}
 			</Button>
+			<p class="text-center text-[10.5px] text-(--ui-text-dimmed)">{t('ai.topup.autoNote')}</p>
 		{/if}
 
 		{#if errorMsg}
 			<div
-				class="flex items-start gap-2 rounded-lg border border-(--tone-error-text)/30 bg-(--tone-error-bg) p-2.5 text-[12px] text-(--tone-error-text)"
+				role="alert"
+				class="flex items-start gap-2 rounded-lg border border-(--tone-error-text)/30 bg-(--tone-error-bg) p-3 text-[12px] text-(--tone-error-text)"
 			>
 				<Icon name="lucide:circle-alert" class="mt-0.5 size-3.5 shrink-0" />
 				<span>{errorMsg}</span>

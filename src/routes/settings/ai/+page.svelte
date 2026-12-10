@@ -181,9 +181,9 @@
 
 <svelte:head><title>{t('common.appName')} · {t('ai.settings')}</title></svelte:head>
 
-<PageHeader icon="lucide:sparkles" title={t('ai.settings')} description={t('ai.settingsDesc')} />
+<div class="space-y-5">
+	<PageHeader icon="lucide:sparkles" title={t('ai.settings')} description={t('ai.settingsDesc')} />
 
-<div class="space-y-4">
 	<SettingsSection
 		title={t('ai.assistant')}
 		description={t('ai.assistantDesc')}

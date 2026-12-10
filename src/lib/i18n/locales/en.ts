@@ -1315,13 +1315,14 @@ export const en = {
 			railThb: 'PromptPay (THB)',
 			loading: 'Loading credit packs…',
 			orderId: 'Order',
-			copyPayload: 'Copy invoice',
+			copyPayload: 'Copy payment code',
 			checkStatus: 'Check status',
 			expires: 'Expires at {time}',
 			payWith: 'Pay with',
 			creditPack: 'Credit pack',
 			customAmount: 'Custom amount',
 			customPlaceholder: 'Leave blank to use the pack',
+			optional: 'Optional amount',
 			customHint: 'A custom amount overrides the selected pack.',
 			create: 'Create payment',
 			creating: 'Creating…',
@@ -1329,7 +1330,13 @@ export const en = {
 			createFailed: 'Could not create the payment.',
 			checkFailed: 'Status check failed.',
 			paidToast: 'Payment received — {credits} credits added.',
-			statusToast: 'Order status: {status}'
+			statusToast: 'Order status: {status}',
+			creditsFor: 'You will receive {credits} credits',
+			scanLightning: 'Scan or open this invoice in your Lightning wallet.',
+			scanBank: 'Scan with your banking app to pay.',
+			newOrder: 'New amount',
+			autoNote:
+				'Lightning payments are confirmed automatically. Bank transfers may need a manual check.'
 		}
 	},
 	settings: {
