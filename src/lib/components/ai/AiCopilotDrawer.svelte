@@ -253,18 +253,24 @@
 				<Icon name="lucide:sparkles" class="size-5" />
 			</div>
 			<div class="min-w-0 flex-1">
-				<div class="flex items-center gap-1.5">
-					<h2 class="truncate font-display text-[14px] font-semibold tracking-tight">
+				<div class="flex min-w-0 items-center gap-1.5">
+					<h2
+						class="min-w-0 truncate font-display text-[14px] font-semibold tracking-tight"
+						title={`${t('common.appName')} ${t('ai.title')}`}
+					>
 						{t('common.appName')}
 						{t('ai.title')}
 					</h2>
 					{#if isBdgo && bdgoAi.balanceUnits !== null}
-						<span
-							class="rounded-full bg-(--ui-bg-accented) px-1.5 py-0.5 text-[10px] font-semibold text-(--ui-text-muted)"
+						<button
+							type="button"
+							class="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-500/10 px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-500/15 dark:text-primary-400"
+							title={`${Number(bdgoAi.balanceUnits).toLocaleString()} ${t('ai.credits')} · ${t('ai.topup.short')}`}
+							onclick={() => bdgoAi.openTopup()}
 						>
+							<Icon name="lucide:zap" class="size-3" />
 							{Number(bdgoAi.balanceUnits).toLocaleString()}
-							{t('ai.credits')}
-						</span>
+						</button>
 					{/if}
 				</div>
 				<p class="truncate text-[11px] text-(--ui-text-dimmed)">
