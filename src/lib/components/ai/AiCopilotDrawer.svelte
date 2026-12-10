@@ -593,7 +593,7 @@
 								<div class="min-w-0 flex-1">
 									{#if message.content}
 										<AiMessage content={message.content} />
-									{:else}
+									{:else if message.streaming}
 										<div class="flex items-center gap-1.5 py-1 text-[12px] text-(--ui-text-dimmed)">
 											<span class="size-1.5 animate-pulse rounded-full bg-primary-500"></span>
 											<span

@@ -494,7 +494,7 @@
 									<div class="min-w-0 flex-1">
 										{#if message.content}
 											<AiMessage content={message.content} size="sm" />
-										{:else}
+										{:else if message.streaming}
 											<div
 												class="flex items-center gap-1.5 py-1 text-[11px] text-(--ui-text-dimmed)"
 											>

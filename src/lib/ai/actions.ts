@@ -461,6 +461,46 @@ function resolveRecord(entity: AiActionEntity, target: unknown): RecordHandle {
 	);
 }
 
+/** Lightweight validation used when a tool proposes an action (no writes). */
+export function previewProposal(proposal: AiActionProposal): { ok: boolean; message?: string } {
+	try {
+		const [entity, op] = proposal.kind.split('.') as [AiActionEntity, AiActionOp];
+		if (op !== 'create') {
+			resolveRecord(entity, proposal.target);
+			return { ok: true };
+		}
+		const payload = proposal.payload;
+		if (entity === 'product') {
+			const items = Array.isArray(payload.items) ? payload.items : [payload];
+			const hasName = items.some((item) => str((item as Record<string, unknown>)?.name));
+			if (!hasName) throw new Error('At least one product needs a name.');
+			return { ok: true };
+		}
+		if (entity === 'category') {
+			const names = Array.isArray(payload.names) ? payload.names : [payload.name];
+			if (!names.some((name) => str(name))) throw new Error('Category name is required.');
+			return { ok: true };
+		}
+		if (entity === 'expense' || entity === 'income') {
+			if (!str(payload.description)) throw new Error('Description is required.');
+			if (parseAmount(payload.amount) === undefined) {
+				throw new Error('A valid amount is required.');
+			}
+			return { ok: true };
+		}
+		if (entity === 'unit') {
+			if (!str(payload.name) || !str(payload.symbol)) {
+				throw new Error('Unit name and symbol are required.');
+			}
+			return { ok: true };
+		}
+		if (!str(payload.name)) throw new Error(`${entity} name is required.`);
+		return { ok: true };
+	} catch (error) {
+		return { ok: false, message: error instanceof Error ? error.message : 'Invalid action' };
+	}
+}
+
 /** Apply an approved proposal to the local store. Throws on invalid input. */
 export async function applyProposal(proposal: AiActionProposal): Promise<void> {
 	const [entity, op] = proposal.kind.split('.') as [AiActionEntity, AiActionOp];

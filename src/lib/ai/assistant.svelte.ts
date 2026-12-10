@@ -12,7 +12,13 @@
 import { browser } from '$app/environment';
 import { aiSettings } from './settings.svelte';
 import { aiSecrets, CUSTOM_PROVIDER_PRESETS, type CustomAiProvider } from './secrets.svelte';
-import { bdgoAi, type BdgoChatMessage, type BdgoContentPart } from './bdgo-client.svelte';
+import {
+	bdgoAi,
+	type BdgoChatMessage,
+	type BdgoContentPart,
+	type BdgoToolTurn
+} from './bdgo-client.svelte';
+import { AI_TOOLS, actionsFromToolResults, executeAiTool } from './tools';
 import {
 	buildScopedBusinessContext,
 	type AiContextTrace,
@@ -87,6 +93,7 @@ const SYSTEM_HINT =
 
 const ACTION_HINT =
 	' Always reply in the same language the user wrote in (Lao, Thai, or English) and use the store currency. ' +
+	'Prefer the provided tools: call products_list/categories_list/units_list to read data, and propose_categories_create, propose_products_create, or propose_action to change records. Only use a fenced action block if tools are unavailable. ' +
 	'You may PROPOSE creating, updating, or deleting records only when the user explicitly asks. Never claim a record is saved — the user must approve it first. ' +
 	'Use kind "<entity>.<op>", where entity is one of product, category, unit, modifierGroup, customer, supplier, expense, income, promotion, membership, staff and op is create, update, or delete. ' +
 	'You may emit MULTIPLE fenced blocks (one per record or batch); a block may hold one action object or a JSON array. ' +
@@ -384,7 +391,7 @@ class AiAssistantStore {
 				];
 
 				try {
-					const content = await this.callBdgo(
+					const result = await this.callBdgo(
 						scoped,
 						(fullText) => {
 							this.messages = this.messages.map((m) =>
@@ -393,14 +400,17 @@ class AiAssistantStore {
 						},
 						signal
 					);
-					const parsed = this.parseForMessage(streamId, content);
+					const actions = result.actions.map((action, index) => ({
+						...action,
+						id: `${streamId}::action::${index}`
+					}));
 					this.messages = this.messages.map((m) =>
 						m.id === streamId
 							? {
 									...m,
-									content: parsed.content,
+									content: result.text,
 									streaming: false,
-									actions: parsed.actions.length ? parsed.actions : undefined
+									actions: actions.length ? actions : undefined
 								}
 							: m
 					);
@@ -528,17 +538,54 @@ class AiAssistantStore {
 			});
 	}
 
+	private toolMessages(): BdgoToolTurn[] {
+		return this.messages
+			.filter((m) => !m.streaming && m.content.trim().length > 0)
+			.slice(-10)
+			.map((m) => ({ role: m.role, content: m.content }));
+	}
+
 	private async callBdgo(
 		scoped: ScopedBusinessContext,
 		onDelta: (fullText: string) => void,
 		signal?: AbortSignal
-	): Promise<string> {
-		return bdgoAi.chat({
-			context: `${systemHint()}\n\n${scoped.contextText}`,
+	): Promise<{ text: string; actions: AiActionProposal[] }> {
+		const context = `${systemHint()}\n\n${scoped.contextText}`;
+
+		if (aiSettings.state.safety.allowAiActions) {
+			try {
+				const outcome = await bdgoAi.chatWithTools({
+					context,
+					messages: this.toolMessages(),
+					tools: AI_TOOLS,
+					toolNames: AI_TOOLS.map((tool) => tool.name),
+					executeTool: ({ name, args }) => executeAiTool(name, args),
+					onDelta: (_delta, fullText) => onDelta(fullText),
+					signal
+				});
+				const actions = actionsFromToolResults(outcome.results);
+				const legacy = parseActions('tools', outcome.text);
+				return {
+					text: legacy.content,
+					actions: [...actions, ...legacy.actions]
+				};
+			} catch (error) {
+				const message = error instanceof Error ? error.message : '';
+				const toolsUnsupported = /HTTP (400|404|405|422|501)/.test(message);
+				if (!toolsUnsupported) throw error;
+				// Fall back to the prompt-based action protocol below.
+			}
+		}
+
+		const text = await bdgoAi.chat({
+			context,
 			messages: this.chatMessages(),
 			onDelta: (_delta, fullText) => onDelta(fullText),
 			signal
 		});
+		if (!aiSettings.state.safety.allowAiActions) return { text, actions: [] };
+		const parsed = parseActions('chat', text);
+		return { text: parsed.content, actions: parsed.actions };
 	}
 
 	private async callCustomProvider(

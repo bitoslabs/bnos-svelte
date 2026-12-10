@@ -107,6 +107,31 @@ export interface BdgoChatMessage {
 	content: string | BdgoContentPart[];
 }
 
+export interface BdgoToolDefinition {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface BdgoToolCall {
+	id: string;
+	name: string;
+	arguments: string;
+}
+
+export interface BdgoToolTurn {
+	role: 'system' | 'user' | 'assistant' | 'tool';
+	content: string;
+	toolCalls?: BdgoToolCall[];
+	toolCallId?: string;
+	name?: string;
+}
+
+export interface BdgoToolOutcome {
+	text: string;
+	results: { name: string; result: unknown }[];
+}
+
 function normalizeUrl(raw: string): string {
 	const trimmed = raw.trim().replace(/\/+$/, '');
 	if (!trimmed) return '';
@@ -806,6 +831,227 @@ class BdgoAiClient {
 		void this.refreshBalance().catch(() => undefined);
 		return reply || 'Received an empty response from the AI service.';
 	}
+
+	/**
+	 * Tool-calling chat: the service ends a turn on `tool_call`; we run the
+	 * local tool and re-send the full history, up to `maxIterations`.
+	 */
+	async chatWithTools(params: {
+		context: string;
+		messages: BdgoToolTurn[];
+		tools: BdgoToolDefinition[];
+		toolNames: string[];
+		executeTool: (call: {
+			name: string;
+			args: Record<string, unknown>;
+		}) => unknown | Promise<unknown>;
+		onDelta?: (delta: string, fullText: string) => void;
+		onTool?: (name: string) => void;
+		signal?: AbortSignal;
+		maxIterations?: number;
+	}): Promise<BdgoToolOutcome> {
+		const baseUrl = normalizeUrl(aiSettings.state.bdgo.baseUrl);
+		if (!baseUrl) throw new Error('Invalid bdgo AI service URL');
+		const sess = await this.ensureSession();
+		const bdgo = aiSettings.state.bdgo;
+		const history: BdgoToolTurn[] = [...params.messages];
+		const results: { name: string; result: unknown }[] = [];
+		let allText = '';
+		const max = Math.max(1, Math.min(params.maxIterations ?? 4, 6));
+
+		for (let iteration = 0; iteration < max; iteration += 1) {
+			const res = await fetch(`${baseUrl}/v1/ai/chat`, {
+				method: 'POST',
+				headers: {
+					...this.headers(sess.accessToken, true),
+					Accept: 'text/event-stream, application/json'
+				},
+				body: JSON.stringify({
+					tier: bdgo.tier,
+					model: bdgo.modelOverride || undefined,
+					lang: langCode(),
+					zeroRetention: bdgo.zeroRetention,
+					context: params.context.slice(0, 8000),
+					messages: history,
+					tools: params.tools,
+					toolNames: params.toolNames
+				}),
+				credentials: 'omit',
+				cache: 'no-store',
+				signal: params.signal
+			});
+
+			if (res.status === 401) {
+				this.saveSession(null);
+				throw new Error('AI service session expired — please reconnect.');
+			}
+			if (res.status === 402) {
+				this.openTopup();
+				throw new Error('Daily free requests used. Add AI credits to continue.');
+			}
+			if (!res.ok) throw new Error(`AI service HTTP ${res.status}`);
+			this.captureFreeTier(res);
+			this.status = 'connected';
+
+			const ctype = (res.headers.get('content-type') ?? '').toLowerCase();
+			const turn = await this.readTurn(res, ctype, (delta, full) => {
+				params.onDelta?.(delta, `${allText}${full}`);
+			});
+			allText += turn.text;
+			if (!turn.calls.length) break;
+
+			history.push({ role: 'assistant', content: turn.text, toolCalls: turn.calls });
+			for (const call of turn.calls) {
+				params.onTool?.(call.name);
+				const args = parseToolArguments(call.arguments);
+				let result: unknown;
+				try {
+					result = await params.executeTool({ name: call.name, args });
+				} catch (error) {
+					result = {
+						ok: false,
+						error: error instanceof Error ? error.message : 'Tool failed'
+					};
+				}
+				results.push({ name: call.name, result });
+				history.push({
+					role: 'tool',
+					content: JSON.stringify(result),
+					toolCallId: call.id,
+					name: call.name
+				});
+				if (params.signal?.aborted) break;
+			}
+			if (params.signal?.aborted) break;
+		}
+
+		void this.refreshBalance().catch(() => undefined);
+		return { text: allText.trim(), results };
+	}
+
+	private captureFreeTier(res: Response) {
+		const ftLimit = res.headers.get('x-ai-free-tier-limit');
+		const ftRem = res.headers.get('x-ai-free-tier-remaining');
+		const ftReset = res.headers.get('x-ai-free-tier-resets-at');
+		if (ftLimit !== null && ftRem !== null) {
+			const limitNum = Number(ftLimit);
+			const remNum = Number(ftRem);
+			this.freeTier = {
+				limit: Number.isFinite(limitNum) ? limitNum : undefined,
+				remaining: Number.isFinite(remNum) ? remNum : undefined,
+				used:
+					Number.isFinite(limitNum) && Number.isFinite(remNum)
+						? Math.max(0, limitNum - remNum)
+						: undefined,
+				resetsAt: ftReset ?? this.freeTier?.resetsAt
+			};
+		}
+	}
+
+	private async readTurn(
+		res: Response,
+		ctype: string,
+		onDelta: (delta: string, full: string) => void
+	): Promise<{ text: string; calls: BdgoToolCall[] }> {
+		const calls: BdgoToolCall[] = [];
+		let fullText = '';
+
+		if (ctype.includes('text/event-stream') && res.body) {
+			const reader = res.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = '';
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+				let boundary = buffer.indexOf('\n\n');
+				while (boundary !== -1) {
+					const block = buffer.slice(0, boundary);
+					buffer = buffer.slice(boundary + 2);
+					let eventName = 'message';
+					const dataLines: string[] = [];
+					for (const line of block.split('\n')) {
+						if (line.startsWith('event:')) eventName = line.slice(6).trim();
+						else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+					}
+					const rawData = dataLines.join('\n');
+					if (rawData) {
+						try {
+							const parsed = JSON.parse(rawData) as Record<string, unknown>;
+							if (eventName === 'delta') {
+								const chunk =
+									typeof parsed.text === 'string'
+										? parsed.text
+										: typeof parsed.delta === 'string'
+											? parsed.delta
+											: '';
+								if (chunk) {
+									fullText += chunk;
+									onDelta(chunk, fullText);
+								}
+							} else if (eventName === 'tool_call') {
+								const call = toToolCall(parsed);
+								if (call) calls.push(call);
+							} else if (eventName === 'usage') {
+								this.applyUsage(parsed);
+							} else if (eventName === 'error') {
+								throw new Error(String(parsed.message ?? 'AI stream error'));
+							}
+						} catch (error) {
+							if (eventName === 'error') throw error;
+						}
+					}
+					boundary = buffer.indexOf('\n\n');
+				}
+			}
+			return { text: fullText, calls };
+		}
+
+		const data = (await res.json()) as Record<string, unknown>;
+		const choices = data?.choices as Array<{ message?: { content?: string } }> | undefined;
+		fullText = String(data?.reply ?? data?.content ?? choices?.[0]?.message?.content ?? '').trim();
+		if (fullText) onDelta(fullText, fullText);
+		if (Array.isArray(data.toolCalls)) {
+			for (const raw of data.toolCalls) {
+				const call = toToolCall(raw);
+				if (call) calls.push(call);
+			}
+		}
+		return { text: fullText, calls };
+	}
+
+	private applyUsage(parsed: Record<string, unknown>) {
+		if (parsed.balanceUnits !== undefined) this.balanceUnits = String(parsed.balanceUnits);
+		if (parsed.freeTier && typeof parsed.freeTier === 'object') {
+			this.freeTier = parsed.freeTier as BdgoFreeTierInfo;
+		}
+	}
+}
+
+function parseToolArguments(raw: unknown): Record<string, unknown> {
+	if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
+	if (typeof raw === 'string' && raw.trim()) {
+		try {
+			const parsed = JSON.parse(raw) as unknown;
+			if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
+		} catch {
+			/* ignore */
+		}
+	}
+	return {};
+}
+
+function toToolCall(raw: unknown): BdgoToolCall | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const call = raw as Record<string, unknown>;
+	const name = typeof call.name === 'string' ? call.name : '';
+	if (!name) return null;
+	const args = call.arguments;
+	return {
+		id: typeof call.id === 'string' ? call.id : `call_${Date.now().toString(36)}`,
+		name,
+		arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {})
+	};
 }
 
 export const bdgoAi = new BdgoAiClient();
