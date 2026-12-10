@@ -24,6 +24,8 @@
 	let activePayload = $state('');
 	let activeProvider = $state('');
 	let copied = $state(false);
+	let paidOrderId = $state<string | null>(null);
+	let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const paymentMethods = $derived(bdgoAi.paymentMethods);
 	const rails = $derived.by(() => {
@@ -59,6 +61,11 @@
 			errorMsg = null;
 			activeOrder = null;
 			activePayload = '';
+			paidOrderId = null;
+			if (closeTimer) {
+				clearTimeout(closeTimer);
+				closeTimer = null;
+			}
 			loading = true;
 			void Promise.allSettled([
 				bdgoAi.refreshBalance(),
@@ -83,15 +90,28 @@
 				.then((updated) => {
 					activeOrder = updated;
 					if (updated.status === 'paid') {
-						toast.success(
-							t('ai.topup.paidToast', { credits: formatUnits(updated.creditsToGrant) })
-						);
-						void bdgoAi.fetchOrders();
+						handlePaid(updated);
 					}
 				})
 				.catch(() => undefined);
 		}, 4000);
 		return () => clearInterval(timer);
+	});
+
+	function handlePaid(order: BdgoPaymentOrder) {
+		if (paidOrderId === order.id) return;
+		paidOrderId = order.id;
+		toast.success(t('ai.topup.paidToast', { credits: formatUnits(order.creditsToGrant) }));
+		void bdgoAi.fetchOrders();
+		if (closeTimer) clearTimeout(closeTimer);
+		closeTimer = setTimeout(() => {
+			closeTimer = null;
+			bdgoAi.topupOpen = false;
+		}, 1500);
+	}
+
+	$effect(() => () => {
+		if (closeTimer) clearTimeout(closeTimer);
 	});
 
 	function formatUnits(value: string | number | undefined): string {
@@ -117,6 +137,7 @@
 		activeProvider = '';
 		copied = false;
 		errorMsg = null;
+		paidOrderId = null;
 	}
 
 	async function startTopup() {
@@ -163,8 +184,7 @@
 			const updated = await bdgoAi.checkOrder(activeOrder.id);
 			activeOrder = updated;
 			if (updated.status === 'paid') {
-				toast.success(t('ai.topup.paidToast', { credits: formatUnits(updated.creditsToGrant) }));
-				void bdgoAi.fetchOrders();
+				handlePaid(updated);
 			} else {
 				toast.info(t('ai.topup.statusToast', { status: updated.status }));
 			}
